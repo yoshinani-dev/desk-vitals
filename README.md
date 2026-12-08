@@ -66,6 +66,7 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 - `.app` だけ作るときは `./scripts/build-app.sh`（`dist/` に出ます）。署名は既定でアドホックです。`SIGN_IDENTITY="<証明書の名前>"` を付けると、その証明書で署名します
 - 数値を1回だけ出す: `"$HOME/Applications/Desk Vitals.app/Contents/MacOS/DeskVitals" --once`
 - 1回の測定と描画にかかる CPU 時間を出す: `… --bench`
+- 今の値で1枚描いて PNG に書く: `… --snapshot <出力先.png>`。常駐のウィンドウがほかのウィンドウに隠れていても撮れます。「名前を伏せる」の設定に従います
 
 ### Developer ID で署名して公証する（配布用）
 

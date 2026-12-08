@@ -30,6 +30,36 @@ if CommandLine.arguments.contains("--bench") {
     exit(0)
 }
 
+// `DeskVitals --snapshot <png>` は今の値で1枚描いて PNG に書く（README や記事のスクリーンショット用）。
+// 常駐のウィンドウはほかのウィンドウに隠れていると描かないので、その状態でも撮れるようにする。
+// 「名前を伏せる」の設定に従う。
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+    let model = VitalsModel()
+    _ = model.tick(refreshProjects: true)
+    Thread.sleep(forTimeInterval: 8)   // プロセスごとの CPU は差分なので、常駐と同じ8秒あけて測る
+    let v = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 200))
+    v.state = model.tick()
+    v.setFrameSize(NSSize(width: VitalsView.width, height: ceil(v.contentHeight())))
+    let scale: CGFloat = 2
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width * scale),
+                               pixelsHigh: Int(v.bounds.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = v.bounds.size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: NSGraphicsContext(bitmapImageRep: rep)!.cgContext, flipped: true)
+    NSColor(white: 0.1, alpha: 1).setFill()
+    NSBezierPath(roundedRect: v.bounds, xRadius: 14, yRadius: 14).fill()
+    // VitalsView は上から下へ描く（isFlipped）ので、ビットマップの座標を上下反転してから描く
+    let flip = NSAffineTransform()
+    flip.translateX(by: 0, yBy: v.bounds.height)
+    flip.scaleX(by: 1, yBy: -1)
+    flip.concat()
+    v.draw(v.bounds)
+    NSGraphicsContext.restoreGraphicsState()
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = VitalsModel()
     private var panel: NSPanel!
