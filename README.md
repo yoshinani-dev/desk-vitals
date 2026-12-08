@@ -1,0 +1,96 @@
+# Desk Vitals
+
+Mac のデスクトップに常に表示しておく、稼働状況のモニターです。Claude Code や Codex のセッションを何十個も並べて動かしていると、メモリ不足とスワップで Mac が重くなります。そのとき、どのセッションや案件が重いのかを `top` や `ps` を打たずに見られるようにするために作りました。
+
+YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動きます（M4 / macOS 26.6.2 で確認）。
+
+## 表示する内容
+
+| 欄 | 中身 | 更新 |
+| --- | --- | --- |
+| 異常の目印 | 1プロセスが CPU 80% 以上を5分以上使い続けている（例: `BTLEServer`）、スワップが 90% 以上、メモリプレッシャーが警告・危険、ロードアベレージがコア数の3倍以上、空き容量が 30GB 未満か 10% 未満、1プロセスで 4GB 以上 | 4秒 |
+| CPU | 全体の使用率とロードアベレージ（1・5・15分） | 4秒 |
+| メモリ | 使用済み / 搭載量、圧縮メモリ、メモリプレッシャー、プロセス数 | 4秒 |
+| スワップ | 使用量 / 現在の確保量 | 4秒 |
+| 空き容量 | `/System/Volumes/Data` の空き（`df` の Avail と同じ）と全体 | 4秒 |
+| メモリ上位・CPU上位 | プロセス名ごとの合計（`node` が何百個あっても1行）。`.app` の中のヘルパーはアプリ名にまとめる（Chrome のタブのレンダラーは「Google Chrome」） | 8秒 |
+| セッション | Claude Code と Codex のセッションごとの合計。子プロセス（MCP サーバー・dev サーバー・テスト）も含める | 値は8秒、割り当ては5分 |
+| 案件ごと | `~/Development` の案件ごとの合計 | 値は8秒、割り当ては5分 |
+
+- ウィンドウを**クリック**すると、セッションと案件の割り当てをすぐやり直します。
+- **ドラッグ**で動かせます。位置は次に起動したときも残ります。
+- **右クリック**で「案件を今すぐ割り当て直す」「位置を右上に戻す」「終了」が出ます。
+
+### 数値の出どころ
+
+外部コマンドはほとんど使わず、カーネルに直接聞いています。
+
+- CPU: `host_statistics(HOST_CPU_LOAD_INFO)` の差分。ロードアベレージは `getloadavg`
+- メモリ: `host_statistics64(HOST_VM_INFO64)`。「使用済み」はアクティビティモニタと同じく App メモリ（`internal − purgeable`）＋確保されたメモリ（wired）＋圧縮メモリ。`top` の `PhysMem: … used` はキャッシュも含むので、それより小さく出ます
+- メモリプレッシャー: `sysctl kern.memorystatus_vm_pressure_level`（1 正常 / 2 警告 / 4 危険）
+- スワップ: `sysctl vm.swapusage`
+- 空き容量: `statfs("/System/Volumes/Data")` の `f_bavail`
+- 自分のユーザーのプロセス: `proc_pid_rusage` の `phys_footprint`（アクティビティモニタの「メモリ」）と CPU 時間の差分
+- root など他ユーザーのプロセス（`BTLEServer`、`WindowServer` など）: カーネルから直接は読めないので、15秒に1回だけ `/bin/ps -Axo pid,%cpu,rss` を呼んで補います。メモリは RSS です
+
+### セッションの見分け方
+
+- **Claude Code**: `claude` のプロセス1つが1セッションです。`--resume=<ID>` を手がかりに、Claude デスクトップアプリのセッション記録（`~/Library/Application Support/Claude/claude-code-sessions/**/local_*.json`）から、サイドバーと同じタイトルを出します。記録は全部で数百 MB あるので、最近3日に更新されたファイルの先頭 64KB だけを読み、更新時刻でキャッシュします。`--resume` の無い新しいセッションは、作業ディレクトリが同じ記録が1つだけならそのタイトルを、見つからなければ作業ディレクトリの案件名を出します
+- **Codex（アプリ）**: アプリは全スレッドを1つの `codex app-server` で動かしているので、スレッドごとには分けられません。代わりに app-server が起動したもの（MCP サーバーなど）を作業ディレクトリでまとめて出します。閉じたスレッドの MCP サーバーが残っていると、ここに数が積み上がって見えます。app-server 自体は「Codex 本体」です
+- **Codex（ターミナルの `codex`）**: プロセス1つを1セッションとして「CLI ＋作業ディレクトリ」で出します
+
+`DeskVitals --once` を実行すると、全セッションの一覧を pid つきで標準出力に出します。重いセッションを止めたいときに使えます。
+
+### 案件の割り当て
+
+プロセスの作業ディレクトリ（`lsof -d cwd` と同じ値を `proc_pidinfo(PROC_PIDVNODEPATHINFO)` で取る）、だめならコマンドラインの引数を見て、次のパスに当てはめます。どちらにも無ければ親プロセスの案件を引き継ぎます（MCP サーバーは作業ディレクトリが `/` のことが多いため）。
+
+| パス | 表示 |
+| --- | --- |
+| `~/Development/yoshinani/<project>` | `<project>` |
+| `~/Development/sandbox/<project>` | `sandbox/<project>` |
+| `~/Development/clients/<client>/<project>` | `<client>/<project>` |
+| 上の中の `.claude/worktrees/<name>` | 末尾に ` ⎇<name>` |
+
+## ビルドと自動起動
+
+```bash
+./scripts/install.sh
+```
+
+ビルドして `~/Applications/Desk Vitals.app` に置き、ログイン時に起動する LaunchAgent（`~/Library/LaunchAgents/jp.co.yoshinani.desk-vitals.plist`）を登録して、すぐ起動します。更新するときも同じコマンドです。ログは `~/Library/Logs/DeskVitals.log` に出ます。
+
+- ビルドは `swiftc` を直接呼びます。Xcode のライセンスに同意していない Mac では Xcode の Swift が動かないので、`scripts/env.sh` が Command Line Tools と、そのコンパイラに合う SDK を選びます（Command Line Tools の `swift build` が壊れていることがあるため、SwiftPM は使っていません。`Package.swift` はエディタで開く用です）
+- `.app` だけ作るときは `./scripts/build-app.sh`（`dist/` に出ます）
+- 数値を1回だけ出す: `"$HOME/Applications/Desk Vitals.app/Contents/MacOS/DeskVitals" --once`
+- 1回の測定と描画にかかる CPU 時間を出す: `… --bench`
+
+### 自動起動を外す
+
+```bash
+./scripts/install.sh --uninstall
+```
+
+LaunchAgent を止めて消し、`~/Applications/Desk Vitals.app` と保存した位置も消します。一時的に止めたいだけなら、右クリックの「終了」で止まります（正常終了なので、次にログインするまで再起動しません）。
+
+## 見た目と置き場所
+
+枠のない小さなウィンドウ（幅 300pt）を、デスクトップのアイコンの1つ上の層に置きます。普通のウィンドウより下にあるので作業の邪魔をせず、デスクトップを表示すると見えます。すべての操作スペースに出ます。Dock とメニューバーには何も出しません。
+
+macOS 正式のウィジェット（WidgetKit）にしなかったのは、更新が数分から十数分に1回に制限され、数秒ごとの値を見られないからです。
+
+## 自分の重さ（実測）
+
+この Mac はメモリ不足で困っているので、モニター自体を軽くすることを優先しました。SwiftUI は使わず、AppKit の NSView に文字と棒を直接描いています。
+
+MacBook Air M4（メモリ 32GB）、プロセス約1,200個、Claude Code のセッション約45個の状態で測りました。
+
+| 項目 | 値 |
+| --- | --- |
+| メモリ（`footprint` の phys_footprint） | 普段 約20MB（起動直後の最大 36MB） |
+| CPU（隠れている間、5分間の実測） | 0.19秒 / 300秒 ＝ 1コアの約0.06% |
+| CPU（見えている間、`--bench` からの見積もり） | 8秒ごとに描画2回（約8ms）と測定（約3ms）で、1コアの約0.15% |
+| 1回の測定（`--bench`） | 全体の数値とプロセス約1,200個で 約3ms、セッションと案件の割り当て直しを含めると 約40ms |
+| 1回の描画（`--bench`） | 約4ms |
+
+ほかのウィンドウに完全に隠れている間は描画せず、32秒に1回測るだけにしています（異常が何分続いているかを数え続けるため）。見えるようになった時点ですぐ最新の値にします。

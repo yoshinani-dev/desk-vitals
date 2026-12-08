@@ -1,0 +1,152 @@
+import AppKit
+
+// `DeskVitals --once` は1回だけ測って標準出力に出す（実際の値との突き合わせ用）。
+if CommandLine.arguments.contains("--once") {
+    let model = VitalsModel()
+    _ = model.tick()
+    Thread.sleep(forTimeInterval: 2)   // CPU は差分なので2秒あけて測る
+    print(model.tick().report)
+    exit(0)
+}
+
+// `DeskVitals --bench` は1回の測定にかかる時間を出す（負荷の確認用）。
+if CommandLine.arguments.contains("--bench") {
+    let model = VitalsModel()
+    _ = model.tick(refreshProjects: true)
+    func cpuTime() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r)
+        return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
+    var t = cpuTime()
+    for _ in 0..<20 { _ = model.tick() }
+    print(String(format: "tick: %.1f ms CPU", (cpuTime() - t) / 20 * 1000))
+    t = cpuTime()
+    for _ in 0..<5 { _ = model.tick(refreshProjects: true) }
+    print(String(format: "tick + 案件の割り当て: %.1f ms CPU", (cpuTime() - t) / 5 * 1000))
+    let v = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 600))
+    v.state = model.tick()
+    let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    t = cpuTime()
+    for _ in 0..<20 { _ = v.contentHeight(); v.cacheDisplay(in: v.bounds, to: rep) }
+    print(String(format: "描画: %.1f ms CPU", (cpuTime() - t) / 20 * 1000))
+    exit(0)
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let model = VitalsModel()
+    private var panel: NSPanel!
+    private let view = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 200))
+    private var timer: Timer?
+    private var ticks = 0
+
+    /// 全体の数値は4秒ごと、プロセスの一覧は8秒ごと。
+    /// ほかのウィンドウに完全に隠れている間は、32秒ごとに測るだけで描かない（異常の目印の時間を数え続けるため）。
+    static let interval: TimeInterval = 4
+    static let processEvery = 2
+    static let hiddenEvery = 8
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        panel = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        // デスクトップのアイコンの1つ上の層。普通のウィンドウより下なので、作業の邪魔をしない。
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.72).cgColor
+        view.layer?.cornerRadius = 14
+        view.layer?.borderWidth = 0.5
+        view.layer?.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
+        view.onClick = { [weak self] in self?.update(refreshProjects: true) }
+        view.onMenu = { [weak self] e in self?.showMenu(e) }
+        panel.contentView = view
+
+        update(refreshProjects: true)
+        placeInitially()
+        panel.orderFront(nil)
+
+        let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.update() }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+
+        // 隠れていたのが見えるようになったら、すぐ最新にする
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                               object: panel, queue: .main) { [weak self] _ in
+            guard let self, self.panel.occlusionState.contains(.visible) else { return }
+            self.view.state = self.model.tick()
+            self.resizeKeepingTop()
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in self?.keepOnScreen() }
+    }
+
+    private func update(refreshProjects: Bool = false) {
+        ticks += 1
+        let visible = panel?.occlusionState.contains(.visible) ?? true
+        if !visible && !refreshProjects {
+            if ticks % Self.hiddenEvery == 0 { _ = model.tick() }
+            return
+        }
+        view.state = model.tick(refreshProjects: refreshProjects,
+                                scanProcesses: refreshProjects || ticks % Self.processEvery == 0)
+        resizeKeepingTop()
+    }
+
+    private func resizeKeepingTop() {
+        let h = ceil(view.contentHeight())
+        var f = panel.frame
+        guard abs(f.height - h) > 0.5 else { return }
+        let top = f.maxY
+        f.size = NSSize(width: VitalsView.width, height: h)
+        f.origin.y = top - h
+        panel.setFrame(f, display: true)
+    }
+
+    private func placeInitially() {
+        let h = ceil(view.contentHeight())
+        if let a = UserDefaults.standard.array(forKey: "topLeft") as? [Double], a.count == 2 {
+            panel.setFrame(NSRect(x: a[0], y: a[1] - h, width: VitalsView.width, height: h), display: true)
+        } else {
+            resetPosition()
+        }
+        keepOnScreen()
+    }
+
+    private func resetPosition() {
+        let vf = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let h = panel.frame.height
+        panel.setFrame(NSRect(x: vf.maxX - VitalsView.width - 20, y: vf.maxY - h - 20,
+                              width: VitalsView.width, height: h), display: true)
+        UserDefaults.standard.removeObject(forKey: "topLeft")
+    }
+
+    /// ディスプレイを外したときなどに、画面の外へ消えないようにする
+    private func keepOnScreen() {
+        let f = panel.frame
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f.insetBy(dx: 40, dy: 40)) }) {
+            resetPosition()
+        }
+    }
+
+    private func showMenu(_ event: NSEvent) {
+        let m = NSMenu()
+        m.addItem(withTitle: "案件を今すぐ割り当て直す", action: #selector(refreshNow), keyEquivalent: "").target = self
+        m.addItem(withTitle: "位置を右上に戻す", action: #selector(resetPositionAction), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Desk Vitals を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        NSMenu.popUpContextMenu(m, with: event, for: view)
+    }
+
+    @objc private func refreshNow() { update(refreshProjects: true) }
+    @objc private func resetPositionAction() { resetPosition() }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()

@@ -1,0 +1,23 @@
+#!/bin/sh
+# ビルドして ~/Applications に置き、ログイン時に起動する LaunchAgent を登録して、すぐ起動する。
+#   ./scripts/install.sh               インストール / 更新
+#   ./scripts/install.sh --uninstall   自動起動を外してアプリを消す
+set -eu
+cd "$(dirname "$0")/.."
+LABEL=jp.co.yoshinani.desk-vitals
+APP="$HOME/Applications/Desk Vitals.app"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+if [ "${1:-}" = "--uninstall" ]; then
+    rm -rf "$PLIST" "$APP"
+    defaults delete "$LABEL" 2>/dev/null || true
+    echo "removed"; exit 0
+fi
+./scripts/build-app.sh
+mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+rm -rf "$APP"
+ditto "dist/Desk Vitals.app" "$APP"
+sed -e "s|APP_BIN|$APP/Contents/MacOS/DeskVitals|" -e "s|LOG_PATH|$HOME/Library/Logs/DeskVitals.log|" \
+    "Resources/$LABEL.plist" > "$PLIST"
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "installed: $APP"
