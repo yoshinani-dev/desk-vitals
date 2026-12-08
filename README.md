@@ -59,10 +59,10 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 ./scripts/install.sh
 ```
 
-ビルドして `~/Applications/Desk Vitals.app` に置き、ログイン時に起動する LaunchAgent（`~/Library/LaunchAgents/jp.co.yoshinani.desk-vitals.plist`）を登録して、すぐ起動します。更新するときも同じコマンドです。ログは `~/Library/Logs/DeskVitals.log` に出ます。
+ビルドして `~/Applications/Desk Vitals.app`（ウィジェット入り）に置き、ログイン時に起動する LaunchAgent（`~/Library/LaunchAgents/jp.co.yoshinani.desk-vitals.plist`）を登録して、すぐ起動します。更新するときも同じコマンドです。ログは `~/Library/Logs/DeskVitals.log` に出ます。
 
 - ビルドは `swiftc` を直接呼びます。Xcode のライセンスに同意していない Mac では Xcode の Swift が動かないので、`scripts/env.sh` が Command Line Tools と、そのコンパイラに合う SDK を選びます（Command Line Tools の `swift build` が壊れていることがあるため、SwiftPM は使っていません。`Package.swift` はエディタで開く用です）
-- `.app` だけ作るときは `./scripts/build-app.sh`（`dist/` に出ます）
+- `.app` だけ作るときは `./scripts/build-app.sh`（`dist/` に出ます）。署名は既定でアドホックです。`SIGN_IDENTITY="<証明書の名前>"` を付けると、その証明書で署名します
 - 数値を1回だけ出す: `"$HOME/Applications/Desk Vitals.app/Contents/MacOS/DeskVitals" --once`
 - 1回の測定と描画にかかる CPU 時間を出す: `… --bench`
 
@@ -73,6 +73,22 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 ```
 
 LaunchAgent を止めて消し、`~/Applications/Desk Vitals.app` と保存した位置も消します。一時的に止めたいだけなら、右クリックの「終了」で止まります（正常終了なので、次にログインするまで再起動しません）。
+
+## ウィジェット版（WidgetKit）
+
+macOS の正式なウィジェットも同梱しています（`Desk Vitals.app/Contents/PlugIns/DeskVitalsWidget.appex`）。デスクトップを右クリック →「ウィジェットを編集」→「Desk Vitals」で、小・中・大の3つの大きさから置けます。
+
+| 大きさ | 中身 |
+| --- | --- |
+| 小 | CPU・メモリ・スワップ |
+| 中 | CPU（ロードアベレージ）・メモリ（圧縮・プレッシャー）・スワップ・空き容量、注意1件 |
+| 大 | 中の内容と、メモリを多く使っているセッション7件 |
+
+- 更新の間隔は OS が決めます（数分〜十数分に1回）。数秒ごとに見たいときは常駐のウィンドウのほうを見てください。値がいつのものかは右下に出します。10分より古いとオレンジになります
+- ウィジェットはサンドボックスの中で動くので、ほかのプロセスを調べられません。常駐アプリが30秒に1回 `~/Library/Application Support/DeskVitals/widget.json` に値を書き、ウィジェットはそれを読むだけです。読む許可は `Resources/Widget.entitlements` の一時的な例外（このフォルダの読み取りだけ）で与えています
+- そのため、常駐アプリを止めるとウィジェットの値も止まります
+- 「名前を伏せる」をオンにしていると、ウィジェットのセッション名も伏せた名前になります
+- ウィジェットだけ使いたい場合は、常駐のウィンドウを右クリック →「位置を右上に戻す」で隅に寄せるか、そのまま他のウィンドウの裏に置いてください（隠れている間は描画しません）
 
 ## 見た目と置き場所
 

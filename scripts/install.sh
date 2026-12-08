@@ -9,7 +9,7 @@ APP="$HOME/Applications/Desk Vitals.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -rf "$PLIST" "$APP"
+    rm -rf "$PLIST" "$APP" "$HOME/Library/Application Support/DeskVitals"
     defaults delete "$LABEL" 2>/dev/null || true
     echo "removed"; exit 0
 fi
@@ -17,6 +17,8 @@ fi
 mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 rm -rf "$APP"
 ditto "dist/Desk Vitals.app" "$APP"
+# ウィジェットをウィジェットギャラリーに出すため、LaunchServices に登録する
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -f "$APP"
 sed -e "s|APP_BIN|$APP/Contents/MacOS/DeskVitals|" -e "s|LOG_PATH|$HOME/Library/Logs/DeskVitals.log|" \
     "Resources/$LABEL.plist" > "$PLIST"
 launchctl bootstrap "gui/$(id -u)" "$PLIST"

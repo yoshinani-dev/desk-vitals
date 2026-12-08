@@ -55,7 +55,7 @@ final class VitalsView: NSView {
         return a
     }
 
-    private func sessionLabel(_ u: SessionUsage) -> String {
+    func sessionLabel(_ u: SessionUsage) -> String {
         if u.kind == .codex, u.label == "Codex 本体" || u.label == "Codex 内部" { return u.label }
         return alias(u.label, kind: u.kind == .claude ? "claude" : "codex")
     }

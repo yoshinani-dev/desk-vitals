@@ -94,12 +94,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ticks += 1
         let visible = panel?.occlusionState.contains(.visible) ?? true
         if !visible && !refreshProjects {
-            if ticks % Self.hiddenEvery == 0 { _ = model.tick() }
+            if ticks % Self.hiddenEvery == 0 { writeWidgetSnapshot(model.tick()) }
             return
         }
         view.state = model.tick(refreshProjects: refreshProjects,
                                 scanProcesses: refreshProjects || ticks % Self.processEvery == 0)
         resizeKeepingTop()
+        writeWidgetSnapshot(view.state)
+    }
+
+    /// ウィジェット用のファイルを30秒に1回だけ書く（ウィジェットの更新は OS が数分〜十数分ごとに決める）
+    private var lastWidgetWrite = Date.distantPast
+    private lazy var widgetEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .secondsSince1970
+        return e
+    }()
+
+    private func writeWidgetSnapshot(_ st: VitalsState) {
+        guard Date().timeIntervalSince(lastWidgetWrite) >= 30 else { return }
+        lastWidgetWrite = Date()
+        let s = st.system
+        let snap = WidgetSnapshot(
+            at: st.updatedAt, cpu: s.cpuPercent, load: s.load,
+            memUsed: s.memUsed, memTotal: s.memTotal, memCompressed: s.memCompressed, pressure: s.pressureLevel,
+            swapUsed: s.swapUsed, swapTotal: s.swapTotal, diskFree: s.diskFree, diskTotal: s.diskTotal,
+            alerts: st.alerts.map(\.text),
+            sessions: st.sessions.prefix(8).map {
+                .init(claude: $0.kind == .claude, label: view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
+            })
+        guard let data = try? widgetEncoder.encode(snap) else { return }
+        let url = WidgetSnapshot.url
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 
     private func resizeKeepingTop() {
