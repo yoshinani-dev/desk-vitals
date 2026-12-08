@@ -27,6 +27,38 @@ final class VitalsView: NSView {
     private let bad = NSColor(srgbRed: 1.00, green: 0.38, blue: 0.35, alpha: 1)
 
     override var isFlipped: Bool { true }
+
+    // MARK: - 名前を伏せる（スクリーンショットを人に見せる用）
+
+    /// オンのとき、セッションのタイトルと案件名を「セッション 1」「案件 A」のような仮の名前にする。
+    /// 同じものには起動中ずっと同じ仮名を使う。
+    var anonymize = UserDefaults.standard.bool(forKey: "anonymize") { didSet { needsDisplay = true } }
+    private var aliases: [String: String] = [:]
+    private var aliasCount: [String: Int] = [:]
+
+    private func alias(_ name: String, kind: String) -> String {
+        guard anonymize else { return name }
+        if let a = aliases[kind + "\u{0}" + name] { return a }
+        let n = (aliasCount[kind] ?? 0) + 1
+        aliasCount[kind] = n
+        let a: String
+        switch kind {
+        case "claude": a = "セッション \(n)"
+        case "codex": a = "作業フォルダ \(n)"
+        default:
+            // 案件名。worktree の印（⎇）は残して、名前だけ伏せる
+            let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            let base = n <= letters.count ? String(letters[n - 1]) : "\(n)"
+            a = name.contains(" ⎇") ? "案件 \(base) ⎇worktree" : "案件 \(base)"
+        }
+        aliases[kind + "\u{0}" + name] = a
+        return a
+    }
+
+    private func sessionLabel(_ u: SessionUsage) -> String {
+        if u.kind == .codex, u.label == "Codex 本体" || u.label == "Codex 内部" { return u.label }
+        return alias(u.label, kind: u.kind == .claude ? "claude" : "codex")
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: - 描画
@@ -128,7 +160,7 @@ final class VitalsView: NSView {
         for u in state.sessions.prefix(Self.sessionRows) {
             text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: pad)
             let hot = u.cpu >= VitalsModel.busyCPU || u.memory >= VitalsModel.bigProcess
-            row(u.label, u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot, indent: 40)
+            row(sessionLabel(u), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot, indent: 40)
         }
         if state.sessions.count > Self.sessionRows {
             let rest = state.sessions.dropFirst(Self.sessionRows)
@@ -140,7 +172,7 @@ final class VitalsView: NSView {
         if state.projects.isEmpty {
             text("該当するプロセスなし", value, dim, x: pad); y += lh
         }
-        for p in state.projects { row(p.name, p.count, Fmt.mem(p.memory), Fmt.pct(p.cpu)) }
+        for p in state.projects { row(alias(p.name, kind: "project"), p.count, Fmt.mem(p.memory), Fmt.pct(p.cpu)) }
 
         y += 2
         text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: pad + w, right: true)

@@ -142,12 +142,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: "案件を今すぐ割り当て直す", action: #selector(refreshNow), keyEquivalent: "").target = self
         m.addItem(withTitle: "位置を右上に戻す", action: #selector(resetPositionAction), keyEquivalent: "").target = self
+        let anon = m.addItem(withTitle: "名前を伏せる（スクリーンショット用）", action: #selector(toggleAnonymize), keyEquivalent: "")
+        anon.target = self
+        anon.state = view.anonymize ? .on : .off
         m.addItem(.separator())
         m.addItem(withTitle: "Desk Vitals を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         NSMenu.popUpContextMenu(m, with: event, for: view)
     }
 
     @objc private func refreshNow() { update(refreshProjects: true) }
+    @objc private func toggleAnonymize() {
+        view.anonymize.toggle()
+        UserDefaults.standard.set(view.anonymize, forKey: "anonymize")
+    }
     @objc private func resetPositionAction() { resetPosition() }
 }
 
