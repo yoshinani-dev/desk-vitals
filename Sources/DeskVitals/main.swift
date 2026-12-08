@@ -67,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         update(refreshProjects: true)
         placeInitially()
         panel.orderFront(nil)
+        // プロセスごとの CPU は前回との差分なので、起動直後は 0% になる。少しおいて測り直す。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            self.view.state = self.model.tick()
+            self.resizeKeepingTop()
+        }
 
         let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.update() }
         t.tolerance = 0.5
