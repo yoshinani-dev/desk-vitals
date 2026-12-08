@@ -25,6 +25,16 @@ struct WidgetSnapshot: Codable {
     var alerts: [String]
     var sessions: [Session]
 
+    /// プロセス名ごと・案件ごとの合計（特大サイズで使う。古いファイルには無いので省略可）
+    struct Item: Codable {
+        var label: String
+        var count: Int
+        var memory: UInt64
+        var cpu: Double
+    }
+    var groups: [Item]? = nil
+    var projects: [Item]? = nil
+
     /// ~/Library/Application Support/DeskVitals/widget.json
     /// ウィジェットは本当のホームディレクトリをこのパスで読む（entitlements の一時的な例外で許可する）。
     static var url: URL {

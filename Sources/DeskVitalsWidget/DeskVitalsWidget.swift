@@ -86,13 +86,71 @@ struct VitalsWidgetView: View {
     @ViewBuilder
     private func content(_ s: WidgetSnapshot) -> some View {
         let stale = entry.date.timeIntervalSince(s.at) > 10 * 60
+        if family == .systemExtraLarge {
+            extraLarge(s, stale: stale)
+        } else {
+            regular(s, stale: stale)
+        }
+    }
+
+    private func footer(_ s: WidgetSnapshot, stale: Bool) -> some View {
+        HStack(spacing: 2) {
+            Spacer()
+            Text(s.at, style: .time).font(.system(size: 9)).foregroundStyle(stale ? .orange : .secondary)
+            Text(stale ? "時点（古い）" : "時点").font(.system(size: 9)).foregroundStyle(stale ? .orange : .secondary)
+        }
+    }
+
+    /// 特大：左に全体の数値・注意・プロセス名ごと、右にセッションと案件ごと
+    @ViewBuilder
+    private func extraLarge(_ s: WidgetSnapshot, stale: Bool) -> some View {
+        HStack(alignment: .top, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(s.alerts.prefix(3).enumerated()), id: \.offset) { _, a in
+                    Label(a, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).lineLimit(1)
+                }
+                meters(s)
+                itemList("メモリ上位（プロセス名ごと）", s.groups ?? [], limit: 6)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 8) {
+                sessions(s, limit: 9)
+                itemList("案件ごと", s.projects ?? [], limit: 5)
+                Spacer(minLength: 0)
+                footer(s, stale: stale)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func itemList(_ title: String, _ items: [WidgetSnapshot.Item], limit: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            ForEach(Array(items.prefix(limit).enumerated()), id: \.offset) { _, x in
+                HStack(spacing: 6) {
+                    Text(x.label).font(.caption).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if x.count > 1 { Text("×\(x.count)").font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit() }
+                    Text(F.mem(x.memory)).font(.caption).monospacedDigit().frame(width: 56, alignment: .trailing)
+                    Text(F.pct(x.cpu)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 38, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func regular(_ s: WidgetSnapshot, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let a = s.alerts.first, family != .systemSmall {
                 Label(a, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption2).foregroundStyle(.orange).lineLimit(1)
             }
             meters(s)
-            if family == .systemLarge { sessions(s) }
+            if family == .systemLarge { sessions(s, limit: 7) }
             Spacer(minLength: 0)
             HStack {
                 if family == .systemLarge, s.alerts.count > 1 {
@@ -130,10 +188,10 @@ struct VitalsWidgetView: View {
     }
 
     @ViewBuilder
-    private func sessions(_ s: WidgetSnapshot) -> some View {
+    private func sessions(_ s: WidgetSnapshot, limit: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("セッション（メモリ順）").font(.caption2).foregroundStyle(.secondary).padding(.top, 4)
-            ForEach(Array(s.sessions.prefix(7).enumerated()), id: \.offset) { _, x in
+            ForEach(Array(s.sessions.prefix(limit).enumerated()), id: \.offset) { _, x in
                 HStack(spacing: 6) {
                     Text(x.claude ? "Claude" : "Codex").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(x.claude ? Color(red: 0.85, green: 0.55, blue: 0.40) : Color(red: 0.45, green: 0.62, blue: 1.0))
@@ -155,8 +213,8 @@ struct DeskVitalsWidget: Widget {
             VitalsWidgetView(entry: entry).containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Desk Vitals")
-        .description("CPU・メモリ・スワップ・空き容量と、重いセッション。数分〜十数分ごとに更新されます。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .description("CPU・メモリ・スワップ・空き容量と、重いセッション・案件。数分〜十数分ごとに更新されます。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 

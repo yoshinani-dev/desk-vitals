@@ -120,9 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             memUsed: s.memUsed, memTotal: s.memTotal, memCompressed: s.memCompressed, pressure: s.pressureLevel,
             swapUsed: s.swapUsed, swapTotal: s.swapTotal, diskFree: s.diskFree, diskTotal: s.diskTotal,
             alerts: st.alerts.map(\.text),
-            sessions: st.sessions.prefix(8).map {
+            sessions: st.sessions.prefix(12).map {
                 .init(claude: $0.kind == .claude, label: view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
-            })
+            },
+            groups: st.topMemory.map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
+            projects: st.projects.map { .init(label: view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
         guard let data = try? widgetEncoder.encode(snap) else { return }
         let url = WidgetSnapshot.url
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
