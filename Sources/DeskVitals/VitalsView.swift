@@ -86,8 +86,8 @@ final class VitalsView: NSView {
     /// 見出しの「メモリ」「CPU」の位置（クリックで並び順を変える）
     private var sortTargets: [(rect: NSRect, apply: () -> Void)] = []
 
-    static let sessionRows = 24
-    static let projectRows = 14
+    static let sessionRows = 34
+    static let projectRows = 20
     private let leftWidth: CGFloat = 300
     private let rightWidth: CGFloat = 330
 

@@ -47,8 +47,8 @@ final class VitalsModel {
             st.processCount = procs.count
 
             let groups = ProcessScanner.group(procs)
-            st.topMemory = Array(groups.sorted { $0.memory > $1.memory }.prefix(6))
-            st.topCPU = Array(groups.filter { $0.cpu >= 1 }.sorted { $0.cpu > $1.cpu }.prefix(4))
+            st.topMemory = Array(groups.sorted { $0.memory > $1.memory }.prefix(14))
+            st.topCPU = Array(groups.filter { $0.cpu >= 1 }.sorted { $0.cpu > $1.cpu }.prefix(10))
 
             let stale = projects.refreshedAt.map { Date().timeIntervalSince($0) >= Self.reassignEvery } ?? true
             if refreshProjects || stale {
