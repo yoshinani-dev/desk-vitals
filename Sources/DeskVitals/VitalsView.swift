@@ -3,6 +3,8 @@ import AppKit
 /// SwiftUI を使わず、NSView に直接文字と棒を描く（常駐のメモリを小さくするため）。
 final class VitalsView: NSView {
     var state = VitalsState() { didSet { needsDisplay = true } }
+    /// Tailscale でつながったほかのマシン
+    var peers: [RemotePeers.Peer] = [] { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
 
@@ -219,7 +221,77 @@ final class VitalsView: NSView {
         p.y += 2
         p.text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
         p.y += lh
+
+        if !peers.isEmpty { peerSection(&p) }
         return p.y + pad - 4
+    }
+
+    // MARK: - ほかのマシン（Tailscale）
+
+    private func ago(_ d: Date?) -> String {
+        guard let d else { return "" }
+        let t = Date().timeIntervalSince(d)
+        if t < 60 { return "\(max(0, Int(t)))秒前" }
+        if t < 3600 { return "\(Int(t / 60))分前" }
+        if t < 86400 { return "\(Int(t / 3600))時間前" }
+        return "\(Int(t / 86400))日前"
+    }
+
+    private func peerSection(_ p: inout Painter) {
+        let x0 = p.x0, w = p.w
+        section(&p, "ほかのマシン（Tailscale）")
+        for peer in peers {
+            // 1行目：名前と OS、つながり方と値の新しさ
+            p.text(peer.name, label, peer.online ? fg : dim, x: x0, width: w - 130)
+            p.text(peer.os, small, dim, x: x0 + min(p.textSize(peer.name, label), w - 130) + 6)
+            let status: String
+            var statusColor = dim
+            if !peer.online {
+                status = "オフライン" + (peer.lastSeen.map { "・\(ago($0))" } ?? "")
+            } else if let e = peer.error, peer.snap == nil || Date().timeIntervalSince(peer.fetchedAt ?? .distantPast) > 60 {
+                status = e; statusColor = warn
+            } else {
+                status = (peer.direct ? "直結" : "中継 \(peer.relay)") + "・" + ago(peer.fetchedAt)
+            }
+            p.text(status, small, statusColor, x: x0 + w, right: true)
+            p.y += lh
+            guard peer.online, let s = peer.snap else { continue }
+
+            // 2行目：CPU・メモリ・スワップ・空き容量（危ないものは色を変える）
+            let memR = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
+            let swR = s.swapTotal > 0 ? Double(s.swapUsed) / Double(s.swapTotal) : 0
+            let diskR = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
+            let parts: [(String, String, NSColor)] = [
+                ("CPU", Fmt.pct(s.cpu), color(s.cpu / 100)),
+                ("メモリ", "\(Fmt.gb(s.memUsed))/\(Fmt.gb(s.memTotal))",
+                 s.pressure >= 4 ? bad : s.pressure >= 2 ? warn : color(memR, warnAt: 0.85, badAt: 0.95)),
+                (s.swapLabel ?? "スワップ", Fmt.gb(s.swapUsed), color(swR)),
+                ("空き", Fmt.gb(s.diskFree), color(diskR, warnAt: 0.8, badAt: 0.9)),
+            ]
+            var x = x0 + 8
+            for (name, val, c) in parts {
+                p.text(name, small, dim, x: x); x += p.textSize(name, small) + 3
+                p.text(val, small, c, x: x); x += p.textSize(val, small) + 10
+            }
+            p.y += lh
+            if let a = s.alerts.first {
+                p.text("⚠︎ " + a, small, warn, x: x0 + 8, width: w - 8); p.y += lh
+            }
+            // 重いセッション3件（無ければプロセス名ごとの上位2件）
+            let top = s.sessions.sorted { $0.memory > $1.memory }.prefix(3)
+            if !top.isEmpty {
+                for u in top {
+                    p.text(u.claude ? "Claude" : "Codex", small, u.claude ? claudeTag : codexTag, x: x0 + 8)
+                    let name = u.label == "Codex 本体" || u.label == "Codex 内部" ? u.label : alias(u.label, kind: u.claude ? "claude" : "codex")
+                    row(&p, name, u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), indent: 48)
+                }
+            } else {
+                for g in (s.groups ?? []).prefix(2) {
+                    row(&p, g.label, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu), indent: 8)
+                }
+            }
+            p.y += 3
+        }
     }
 
     private func rightColumn(draw: Bool, x0: CGFloat, w: CGFloat) -> CGFloat {

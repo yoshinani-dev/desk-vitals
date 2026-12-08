@@ -39,6 +39,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     Thread.sleep(forTimeInterval: 8)   // プロセスごとの CPU は差分なので、常駐と同じ8秒あけて測る
     let v = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 200))
     v.state = model.tick()
+    // Tailscale のほかのマシンも取りに行って、届くまで少し待つ
+    let peers = RemotePeers()
+    peers.update()
+    RunLoop.main.run(until: Date().addingTimeInterval(5))
+    v.peers = peers.peers
     v.setFrameSize(NSSize(width: VitalsView.width, height: ceil(v.contentHeight())))
     let scale: CGFloat = 2
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width * scale),
@@ -66,6 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let view = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 200))
     private var timer: Timer?
     private var ticks = 0
+    /// 最後に測った値（隠れている間に測ったものも含む）。Tailscale で見せるときに使う
+    private var latest = VitalsState()
+    private let server = RemoteServer()
+    private let peers = RemotePeers()
 
     /// 全体の数値は4秒ごと、プロセスの一覧は8秒ごと。
     /// ほかのウィンドウに完全に隠れている間は、32秒ごとに測るだけで描かない（異常の目印の時間を数え続けるため）。
@@ -93,6 +102,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.onClick = { [weak self] in self?.update(refreshProjects: true) }
         view.onMenu = { [weak self] e in self?.showMenu(e) }
         panel.contentView = view
+
+        // Tailscale：ほかのマシンの値を集める。この Mac の値を見せるのは、メニューでオンにしたときだけ
+        peers.onChange = { [weak self] in
+            guard let self else { return }
+            self.view.peers = self.peers.peers
+            self.resizeKeepingTop()
+        }
+        server.provide = { [weak self] in self?.remoteSnapshot() }
+        server.enabled = UserDefaults.standard.bool(forKey: "shareOverTailscale")
 
         update(refreshProjects: true)
         placeInitially()
@@ -123,14 +141,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func update(refreshProjects: Bool = false) {
         ticks += 1
         let visible = panel?.occlusionState.contains(.visible) ?? true
+        if ticks % 15 == 0 { server.refresh() }   // Tailscale のアドレスが付いた・変わったときのため（1分ごと）
         if !visible && !refreshProjects {
-            if ticks % Self.hiddenEvery == 0 { writeWidgetSnapshot(model.tick()) }
+            if ticks % Self.hiddenEvery == 0 {
+                latest = model.tick()
+                writeWidgetSnapshot(latest)
+            }
             return
         }
-        view.state = model.tick(refreshProjects: refreshProjects,
-                                scanProcesses: refreshProjects || ticks % Self.processEvery == 0)
+        latest = model.tick(refreshProjects: refreshProjects,
+                            scanProcesses: refreshProjects || ticks % Self.processEvery == 0)
+        view.state = latest
         resizeKeepingTop()
-        writeWidgetSnapshot(view.state)
+        writeWidgetSnapshot(latest)
+        if refreshProjects || ticks % Self.processEvery == 0 { peers.update() }
+    }
+
+    /// ほかのマシンへ返す値。隠れている間は32秒に1回しか測らないので、古ければその場で測り直す
+    private func remoteSnapshot() -> Data? {
+        if Date().timeIntervalSince(latest.updatedAt) > 8 { latest = model.tick() }
+        var snap = makeSnapshot(latest, sessions: 60, projects: 40, raw: true)
+        snap.host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        snap.os = "macOS"
+        snap.processes = latest.processCount
+        return try? widgetEncoder.encode(snap)
     }
 
     /// ウィジェット用のファイルを30秒に1回だけ書く（ウィジェットの更新は OS が数分〜十数分ごとに決める）
@@ -144,21 +178,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func writeWidgetSnapshot(_ st: VitalsState) {
         guard Date().timeIntervalSince(lastWidgetWrite) >= 30 else { return }
         lastWidgetWrite = Date()
+        guard let data = try? widgetEncoder.encode(makeSnapshot(st, sessions: 12, projects: 10)) else { return }
+        let url = WidgetSnapshot.url
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// raw が true なら名前を伏せない（見る側のマシンが自分の設定で伏せる）
+    private func makeSnapshot(_ st: VitalsState, sessions: Int, projects: Int, raw: Bool = false) -> WidgetSnapshot {
         let s = st.system
-        let snap = WidgetSnapshot(
+        return WidgetSnapshot(
             at: st.updatedAt, cpu: s.cpuPercent, load: s.load,
             memUsed: s.memUsed, memTotal: s.memTotal, memCompressed: s.memCompressed, pressure: s.pressureLevel,
             swapUsed: s.swapUsed, swapTotal: s.swapTotal, diskFree: s.diskFree, diskTotal: s.diskTotal,
             alerts: st.alerts.map(\.text),
-            sessions: st.sessions.prefix(12).map {
-                .init(claude: $0.kind == .claude, label: view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
+            sessions: st.sessions.prefix(sessions).map {
+                .init(claude: $0.kind == .claude, label: raw ? $0.label : view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
             },
             groups: st.topMemory.map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
-            projects: st.projects.prefix(10).map { .init(label: view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
-        guard let data = try? widgetEncoder.encode(snap) else { return }
-        let url = WidgetSnapshot.url
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+            projects: st.projects.prefix(projects).map { .init(label: raw ? $0.name : view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
     }
 
     private func resizeKeepingTop() {
@@ -212,6 +250,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let anon = m.addItem(withTitle: "名前を伏せる（スクリーンショット用）", action: #selector(toggleAnonymize), keyEquivalent: "")
         anon.target = self
         anon.state = view.anonymize ? .on : .off
+        let share = m.addItem(withTitle: "Tailscale でこのマシンの値を見せる", action: #selector(toggleShare), keyEquivalent: "")
+        share.target = self
+        share.state = server.enabled ? .on : .off
+        if server.enabled {
+            let info = m.addItem(withTitle: server.address.map { "  \($0):\(RemoteServer.port) で待ち受け中" }
+                                 ?? "  Tailscale のアドレスがまだありません", action: nil, keyEquivalent: "")
+            info.isEnabled = false
+        }
         m.addItem(.separator())
         m.addItem(withTitle: "Desk Vitals を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         NSMenu.popUpContextMenu(m, with: event, for: view)
@@ -223,6 +269,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(view.anonymize, forKey: "anonymize")
     }
     @objc private func resetPositionAction() { resetPosition() }
+    @objc private func toggleShare() {
+        server.enabled.toggle()
+        UserDefaults.standard.set(server.enabled, forKey: "shareOverTailscale")
+    }
 }
 
 let app = NSApplication.shared

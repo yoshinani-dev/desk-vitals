@@ -35,6 +35,13 @@ struct WidgetSnapshot: Codable {
     var groups: [Item]? = nil
     var projects: [Item]? = nil
 
+    /// Tailscale でほかのマシンに見せるときに付ける（ウィジェットには無い）
+    var host: String? = nil
+    var os: String? = nil
+    var processes: Int? = nil
+    /// スワップ欄の名前。Windows はページファイルではなくコミット済みメモリを入れるので「コミット」にする
+    var swapLabel: String? = nil
+
     /// ~/Library/Application Support/DeskVitals/widget.json
     /// ウィジェットは本当のホームディレクトリをこのパスで読む（entitlements の一時的な例外で許可する）。
     static var url: URL {
