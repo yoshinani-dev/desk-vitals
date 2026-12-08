@@ -55,7 +55,7 @@ final class VitalsModel {
                 projects.refresh(procs)
                 sessions.refresh(procs)
             }
-            st.projects = Array(projects.usage(procs).sorted { $0.memory > $1.memory }.prefix(8))
+            st.projects = projects.usage(procs).sorted { $0.memory > $1.memory }
             st.sessions = sessions.usage(procs).sorted { $0.memory > $1.memory }
             st.projectsAt = projects.refreshedAt
         }

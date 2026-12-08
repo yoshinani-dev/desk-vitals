@@ -6,7 +6,7 @@ final class VitalsView: NSView {
     var onClick: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
 
-    static let width: CGFloat = 300
+    static let width: CGFloat = 630
     private let pad: CGFloat = 12
     private let lh: CGFloat = 16
 
@@ -23,7 +23,6 @@ final class VitalsView: NSView {
     private let warn = NSColor(srgbRed: 1.00, green: 0.72, blue: 0.25, alpha: 1)
     private let claudeTag = NSColor(srgbRed: 0.85, green: 0.55, blue: 0.40, alpha: 1)
     private let codexTag = NSColor(srgbRed: 0.55, green: 0.70, blue: 1.00, alpha: 1)
-    static let sessionRows = 10
     private let bad = NSColor(srgbRed: 1.00, green: 0.38, blue: 0.35, alpha: 1)
 
     override var isFlipped: Bool { true }
@@ -75,71 +74,132 @@ final class VitalsView: NSView {
         ratio >= badAt ? bad : ratio >= warnAt ? warn : ok
     }
 
-    /// draw が false のときは高さだけ計算する
+    // MARK: - 並び順（セッションと案件それぞれ、メモリ順か CPU 順か）
+
+    enum SortKey: String { case memory, cpu }
+    var sessionSort = SortKey(rawValue: UserDefaults.standard.string(forKey: "sessionSort") ?? "") ?? .memory {
+        didSet { UserDefaults.standard.set(sessionSort.rawValue, forKey: "sessionSort"); needsDisplay = true }
+    }
+    var projectSort = SortKey(rawValue: UserDefaults.standard.string(forKey: "projectSort") ?? "") ?? .memory {
+        didSet { UserDefaults.standard.set(projectSort.rawValue, forKey: "projectSort"); needsDisplay = true }
+    }
+    /// 見出しの「メモリ」「CPU」の位置（クリックで並び順を変える）
+    private var sortTargets: [(rect: NSRect, apply: () -> Void)] = []
+
+    static let sessionRows = 24
+    static let projectRows = 14
+    private let leftWidth: CGFloat = 300
+    private let rightWidth: CGFloat = 330
+
+    /// draw が false のときは高さだけ計算する。左に全体の数値とプロセス名ごと、右にセッションと案件ごと。
     private func layout(draw: Bool) -> CGFloat {
-        let s = state.system
-        let w = Self.width - pad * 2
-        var y: CGFloat = pad
+        if draw { sortTargets.removeAll() }
+        let left = leftColumn(draw: draw, x0: pad, w: leftWidth - pad * 2)
+        let right = rightColumn(draw: draw, x0: leftWidth + pad / 2, w: rightWidth - pad * 1.5)
+        if draw {
+            NSColor(white: 1, alpha: 0.08).setFill()
+            NSRect(x: leftWidth - pad / 2, y: pad, width: 0.5, height: max(left, right) - pad * 2).fill()
+        }
+        return max(left, right)
+    }
+
+    private struct Painter {
+        var draw: Bool
+        var x0: CGFloat
+        var w: CGFloat
+        var y: CGFloat
+        let lh: CGFloat
 
         func text(_ str: String, _ font: NSFont, _ c: NSColor, x: CGFloat, right: Bool = false, width: CGFloat? = nil) {
             guard draw else { return }
             let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: c]
             let size = (str as NSString).size(withAttributes: attr)
-            var px = x
-            if right { px = x - size.width }
+            let px = right ? x - size.width : x
             let rect = NSRect(x: px, y: y + (lh - size.height) / 2, width: width ?? size.width + 1, height: size.height)
             (str as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attr)
         }
+        func textSize(_ str: String, _ font: NSFont) -> CGFloat {
+            (str as NSString).size(withAttributes: [.font: font]).width
+        }
+    }
+
+    private func row(_ p: inout Painter, _ name: String, _ count: Int, _ a: String, _ b: String,
+                     hot: Bool = false, indent: CGFloat = 0) {
+        p.text(name, value, hot ? warn : fg, x: p.x0 + indent, width: p.w - 150 - indent)
+        if count > 1 { p.text("×\(count)", small, dim, x: p.x0 + p.w - 108, right: true) }
+        p.text(a, value, fg, x: p.x0 + p.w - 50, right: true)
+        p.text(b, value, dim, x: p.x0 + p.w, right: true)
+        p.y += lh
+    }
+
+    private func section(_ p: inout Painter, _ title: String, _ note: String = "") {
+        p.y += 4
+        p.text(title, head, dim, x: p.x0)
+        if !note.isEmpty { p.text(note, small, dim, x: p.x0 + p.w, right: true) }
+        p.y += lh
+    }
+
+    /// 見出しの右に「メモリ」「CPU」を出し、押すとその順に並べ替える。選んでいるほうに ▼ を付ける。
+    private func sortableSection(_ p: inout Painter, _ title: String, _ key: SortKey, note: String = "",
+                                 set: @escaping (SortKey) -> Void) {
+        p.y += 4
+        p.text(title, head, dim, x: p.x0)
+        let cpuLabel = key == .cpu ? "CPU▼" : "CPU"
+        let memLabel = key == .memory ? "メモリ▼" : "メモリ"
+        let cpuW = p.textSize(cpuLabel, small), memW = p.textSize(memLabel, small)
+        let cpuX = p.x0 + p.w - cpuW, memX = p.x0 + p.w - 50 - memW
+        p.text(cpuLabel, small, key == .cpu ? fg : dim, x: cpuX)
+        p.text(memLabel, small, key == .memory ? fg : dim, x: memX)
+        if !note.isEmpty {
+            p.text(note, small, NSColor(white: 1, alpha: 0.35), x: p.x0 + p.textSize(title, head) + 8)
+        }
+        if p.draw {
+            let y = p.y
+            sortTargets.append((NSRect(x: cpuX - 6, y: y - 2, width: cpuW + 12, height: lh + 4), { set(.cpu) }))
+            sortTargets.append((NSRect(x: memX - 6, y: y - 2, width: memW + 12, height: lh + 4), { set(.memory) }))
+        }
+        p.y += lh
+    }
+
+    private func leftColumn(draw: Bool, x0: CGFloat, w: CGFloat) -> CGFloat {
+        let s = state.system
+        var p = Painter(draw: draw, x0: x0, w: w, y: pad, lh: lh)
+
         func bar(_ ratio: Double, _ c: NSColor) {
             if draw {
-                let r = NSRect(x: pad, y: y + 1, width: w, height: 4)
+                let r = NSRect(x: x0, y: p.y + 1, width: w, height: 4)
                 track.setFill(); NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
                 var f = r; f.size.width = max(0, min(1, ratio)) * w
                 c.setFill(); NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2).fill()
             }
-            y += 9
+            p.y += 9
         }
         func metric(_ name: String, _ val: String, _ sub: String, _ ratio: Double, _ c: NSColor) {
-            text(name, label, dim, x: pad)
-            text(val, big, fg, x: pad + 52)
-            text(sub, small, dim, x: pad + w, right: true)
-            y += lh + 2
+            p.text(name, label, dim, x: x0)
+            p.text(val, big, fg, x: x0 + 52)
+            p.text(sub, small, dim, x: x0 + w, right: true)
+            p.y += lh + 2
             bar(ratio, c)
-        }
-        func section(_ title: String, _ note: String = "") {
-            y += 4
-            text(title, head, dim, x: pad)
-            if !note.isEmpty { text(note, small, dim, x: pad + w, right: true) }
-            y += lh
-        }
-        func row(_ name: String, _ count: Int, _ a: String, _ b: String, _ hot: Bool = false, indent: CGFloat = 0) {
-            text(name, value, hot ? warn : fg, x: pad + indent, width: w - 150 - indent)
-            if count > 1 { text("×\(count)", small, dim, x: pad + w - 108, right: true) }
-            text(a, value, fg, x: pad + w - 50, right: true)
-            text(b, value, dim, x: pad + w, right: true)
-            y += lh
         }
 
         // 異常の目印
         for al in state.alerts {
-            text("⚠︎ " + al.text, value, al.critical ? bad : warn, x: pad, width: w)
-            y += lh
+            p.text("⚠︎ " + al.text, value, al.critical ? bad : warn, x: x0, width: w)
+            p.y += lh
         }
-        if !state.alerts.isEmpty { y += 4 }
+        if !state.alerts.isEmpty { p.y += 4 }
 
         let cpu = s.cpuPercent / 100
-        metric("CPU", Fmt.pct(s.cpuPercent),
-               "load " + s.load.map(Fmt.one).joined(separator: " · "), cpu, color(cpu))
+        metric("CPU", Fmt.pct(s.cpuPercent), "load " + s.load.map(Fmt.one).joined(separator: " · "), cpu, color(cpu))
 
         let memR = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
-        metric("メモリ", "\(Fmt.gb(s.memUsed)) / \(Fmt.gb(s.memTotal))",
-               "圧縮 \(Fmt.gb(s.memCompressed))", memR,
+        metric("メモリ", "\(Fmt.gb(s.memUsed)) / \(Fmt.gb(s.memTotal))", "圧縮 \(Fmt.gb(s.memCompressed))", memR,
                s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok)
-        y -= 4
-        text("プレッシャー", small, dim, x: pad)
-        text(Fmt.pressure(s.pressureLevel), small, s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok, x: pad + 62)
-        text("\(state.processCount) プロセス", small, dim, x: pad + w, right: true)
-        y += lh
+        p.y -= 4
+        p.text("プレッシャー", small, dim, x: x0)
+        p.text(Fmt.pressure(s.pressureLevel), small, s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok, x: x0 + 62)
+        p.text("\(state.processCount) プロセス", small, dim, x: x0 + w, right: true)
+        p.y += lh
 
         let swR = s.swapTotal > 0 ? Double(s.swapUsed) / Double(s.swapTotal) : 0
         metric("スワップ", "\(Fmt.gb(s.swapUsed)) / \(Fmt.gb(s.swapTotal))", "", swR, color(swR))
@@ -147,39 +207,66 @@ final class VitalsView: NSView {
         let diskUsed = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
         metric("空き容量", Fmt.gb(s.diskFree), "全体 \(Fmt.gb(s.diskTotal))", diskUsed, color(diskUsed, warnAt: 0.8, badAt: 0.9))
 
-        section("メモリ上位", "メモリ   CPU")
-        for g in state.topMemory { row(g.name, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu)) }
+        section(&p, "メモリ上位（プロセス名ごと）", "メモリ   CPU")
+        for g in state.topMemory { row(&p, g.name, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu)) }
 
         if !state.topCPU.isEmpty {
-            section("CPU上位", "CPU   メモリ")
-            for g in state.topCPU { row(g.name, g.count, Fmt.pct(g.cpu), Fmt.mem(g.memory), g.count <= 2 && g.cpu >= VitalsModel.busyCPU) }
+            section(&p, "CPU上位（プロセス名ごと）", "CPU   メモリ")
+            for g in state.topCPU {
+                row(&p, g.name, g.count, Fmt.pct(g.cpu), Fmt.mem(g.memory), hot: g.count <= 2 && g.cpu >= VitalsModel.busyCPU)
+            }
         }
+        p.y += 2
+        p.text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
+        p.y += lh
+        return p.y + pad - 4
+    }
 
-        section("セッション", "メモリ   CPU")
-        if state.sessions.isEmpty {
-            text("Claude / Codex のセッションなし", value, dim, x: pad); y += lh
+    private func rightColumn(draw: Bool, x0: CGFloat, w: CGFloat) -> CGFloat {
+        var p = Painter(draw: draw, x0: x0, w: w, y: pad, lh: lh)
+
+        // セッション
+        let sessions = sessionSort == .cpu
+            ? state.sessions.sorted { ($0.cpu, $0.memory) > ($1.cpu, $1.memory) }
+            : state.sessions.sorted { $0.memory > $1.memory }
+        let claudeCount = state.sessions.filter { $0.kind == .claude }.count
+        sortableSection(&p, "セッション", sessionSort,
+                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)") { [weak self] in self?.sessionSort = $0 }
+        if sessions.isEmpty {
+            p.text("Claude / Codex のセッションなし", value, dim, x: x0); p.y += lh
         }
-        for u in state.sessions.prefix(Self.sessionRows) {
-            text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: pad)
+        for u in sessions.prefix(Self.sessionRows) {
+            p.text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: x0)
             let hot = u.cpu >= VitalsModel.busyCPU || u.memory >= VitalsModel.bigProcess
-            row(sessionLabel(u), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot, indent: 40)
+            row(&p, sessionLabel(u), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot: hot, indent: 40)
         }
-        if state.sessions.count > Self.sessionRows {
-            let rest = state.sessions.dropFirst(Self.sessionRows)
-            text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: pad + 40)
-            y += lh
+        if sessions.count > Self.sessionRows {
+            let rest = sessions.dropFirst(Self.sessionRows)
+            p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0 + 40)
+            p.y += lh
         }
 
-        section("案件ごと", state.projectsAt.map { "\(Fmt.time($0)) 割り当て・クリックで更新" } ?? "")
-        if state.projects.isEmpty {
-            text("該当するプロセスなし", value, dim, x: pad); y += lh
+        // 案件ごと
+        let projects = projectSort == .cpu
+            ? state.projects.sorted { ($0.cpu, $0.memory) > ($1.cpu, $1.memory) }
+            : state.projects.sorted { $0.memory > $1.memory }
+        sortableSection(&p, "案件ごと", projectSort,
+                        note: state.projectsAt.map { "\(Fmt.time($0)) 割り当て" } ?? "") { [weak self] in self?.projectSort = $0 }
+        if projects.isEmpty {
+            p.text("該当するプロセスなし", value, dim, x: x0); p.y += lh
         }
-        for p in state.projects { row(alias(p.name, kind: "project"), p.count, Fmt.mem(p.memory), Fmt.pct(p.cpu)) }
-
-        y += 2
-        text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: pad + w, right: true)
-        y += lh
-        return y + pad - 4
+        for u in projects.prefix(Self.projectRows) {
+            row(&p, alias(u.name, kind: "project"), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu))
+        }
+        if projects.count > Self.projectRows {
+            let rest = projects.dropFirst(Self.projectRows)
+            p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0)
+            p.y += lh
+        }
+        p.y += 2
+        p.text("見出しのメモリ・CPU で並び替え／ほかの場所のクリックで割り当て直し", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
+        p.y += lh
+        return p.y + pad - 4
     }
 
     // MARK: - マウス（ドラッグで移動、クリックで案件を集計し直す、右クリックでメニュー）
@@ -202,8 +289,11 @@ final class VitalsView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
         if dragged {
             if let f = window?.frame { UserDefaults.standard.set([f.minX, f.maxY], forKey: "topLeft") }
+        } else if let t = sortTargets.first(where: { $0.rect.contains(local) }) {
+            t.apply()
         } else {
             onClick?()
         }

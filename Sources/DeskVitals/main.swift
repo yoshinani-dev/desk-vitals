@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(claude: $0.kind == .claude, label: view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
             },
             groups: st.topMemory.map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
-            projects: st.projects.map { .init(label: view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
+            projects: st.projects.prefix(10).map { .init(label: view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
         guard let data = try? widgetEncoder.encode(snap) else { return }
         let url = WidgetSnapshot.url
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         f.size = NSSize(width: VitalsView.width, height: h)
         f.origin.y = top - h
         panel.setFrame(f, display: true)
+        keepOnScreen()
     }
 
     private func placeInitially() {
@@ -160,11 +161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ディスプレイを外したときなどに、画面の外へ消えないようにする
+    /// 幅や高さが変わったときも、はみ出した分だけ内側へ寄せる
     private func keepOnScreen() {
-        let f = panel.frame
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f.insetBy(dx: 40, dy: 40)) }) {
+        var f = panel.frame
+        guard let vf = NSScreen.screens.first(where: { $0.visibleFrame.intersects(f.insetBy(dx: 40, dy: 40)) })?.visibleFrame else {
             resetPosition()
+            return
         }
+        if f.maxX > vf.maxX { f.origin.x = vf.maxX - f.width }
+        if f.minX < vf.minX { f.origin.x = vf.minX }
+        if f.maxY > vf.maxY { f.origin.y = vf.maxY - f.height }
+        if f.minY < vf.minY { f.origin.y = min(vf.minY, vf.maxY - f.height) }
+        if f != panel.frame { panel.setFrame(f, display: true) }
     }
 
     private func showMenu(_ event: NSEvent) {
