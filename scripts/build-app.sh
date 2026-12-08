@@ -10,10 +10,11 @@ APP="dist/Desk Vitals.app"
 APPEX="$APP/Contents/PlugIns/DeskVitalsWidget.appex"
 SWIFTC="swiftc -O -swift-version 5 ${SDKROOT:+-sdk $SDKROOT} -target arm64-apple-macos14.0"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APPEX/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS"
 
 $SWIFTC -module-name DeskVitals Sources/DeskVitals/*.swift -o "$APP/Contents/MacOS/DeskVitals"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # ウィジェット（WidgetKit の拡張）。常駐アプリと共有するのは WidgetSnapshot.swift だけ。
 $SWIFTC -parse-as-library -application-extension -module-name DeskVitalsWidget \

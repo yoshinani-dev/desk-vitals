@@ -73,7 +73,7 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 SKIP_BUILD=1 ./scripts/install.sh   # できたものをそのまま自分の Mac に入れる
 ```
 
-Developer ID で署名し（hardened runtime・タイムスタンプ付き）、Apple の公証を通して、チケットを添付します。最後に Gatekeeper が `source=Notarized Developer ID` で受け付けることを確かめ、`dist/Desk Vitals-<版>.zip` と SHA-256 を作ります。公証のパスワードは、本人が一度だけ `xcrun notarytool store-credentials <プロファイル名> --apple-id <Apple ID> --team-id <チームID>` で保存しておきます。スクリプトは尋ねたり表示したりしません。
+Developer ID で署名し（hardened runtime・タイムスタンプ付き）、Apple の公証を通して、チケットを添付します。最後に Gatekeeper が `source=Notarized Developer ID` で受け付けることを確かめ、`dist/DeskVitals-<版>.zip` と SHA-256 を作ります。公証のパスワードは、本人が一度だけ `xcrun notarytool store-credentials <プロファイル名> --apple-id <Apple ID> --team-id <チームID>` で保存しておきます。スクリプトは尋ねたり表示したりしません。
 
 0.2.0 はこの手順で公証を通しています（2026-12-08）。
 

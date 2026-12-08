@@ -6,7 +6,7 @@
 # 証明書はログインキーチェーンに、公証用のパスワードは本人が一度だけ
 #   xcrun notarytool store-credentials <プロファイル名> --apple-id <Apple ID> --team-id <チームID>
 # で保存しておく。このスクリプトはそれらを尋ねたり表示したりしない。
-# できたものは dist/Desk Vitals-<版>.zip と、その SHA-256。
+# できたものは dist/DeskVitals-<版>.zip と、その SHA-256。
 set -eu
 cd "$(dirname "$0")/.."
 [ "$#" -eq 2 ] || { sed -n '2,10p' "$0"; exit 2; }
@@ -23,7 +23,7 @@ APP="dist/Desk Vitals.app"
 codesign --verify --strict --deep --verbose=2 "$APP"
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
-ZIP="dist/Desk Vitals-$VERSION.zip"
+ZIP="dist/DeskVitals-$VERSION.zip"   # GitHub のリリースは空白を . に変えるので、空白なしの名前にする
 rm -f "$ZIP" dist/upload.zip
 
 echo "== 公証に送る（Apple にアプリを送ります）"
