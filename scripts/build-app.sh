@@ -18,6 +18,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 # ウィジェット（WidgetKit の拡張）。常駐アプリと共有するのは WidgetSnapshot.swift だけ。
 $SWIFTC -parse-as-library -application-extension -module-name DeskVitalsWidget \
     Sources/DeskVitalsWidget/*.swift Sources/DeskVitals/WidgetSnapshot.swift \
+    -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$APPEX/Contents/MacOS/DeskVitalsWidget"
 cp Resources/Widget-Info.plist "$APPEX/Contents/Info.plist"
 
