@@ -66,6 +66,17 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 - 数値を1回だけ出す: `"$HOME/Applications/Desk Vitals.app/Contents/MacOS/DeskVitals" --once`
 - 1回の測定と描画にかかる CPU 時間を出す: `… --bench`
 
+### Developer ID で署名して公証する（配布用）
+
+```bash
+./scripts/sign-and-notarize.sh "Developer ID Application: <名前> (<チームID>)" <notarytool のプロファイル名>
+SKIP_BUILD=1 ./scripts/install.sh   # できたものをそのまま自分の Mac に入れる
+```
+
+Developer ID で署名し（hardened runtime・タイムスタンプ付き）、Apple の公証を通して、チケットを添付します。最後に Gatekeeper が `source=Notarized Developer ID` で受け付けることを確かめ、`dist/Desk Vitals-<版>.zip` と SHA-256 を作ります。公証のパスワードは、本人が一度だけ `xcrun notarytool store-credentials <プロファイル名> --apple-id <Apple ID> --team-id <チームID>` で保存しておきます。スクリプトは尋ねたり表示したりしません。
+
+0.2.0 はこの手順で公証を通しています（2026-12-08）。
+
 ### 自動起動を外す
 
 ```bash

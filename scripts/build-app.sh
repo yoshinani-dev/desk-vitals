@@ -22,6 +22,11 @@ $SWIFTC -parse-as-library -application-extension -module-name DeskVitalsWidget \
     -o "$APPEX/Contents/MacOS/DeskVitalsWidget"
 cp Resources/Widget-Info.plist "$APPEX/Contents/Info.plist"
 
-codesign --force --sign "$SIGN" --entitlements Resources/Widget.entitlements "$APPEX"
-codesign --force --sign "$SIGN" "$APP"
+# Developer ID で署名するときは、公証（notarization）に必要な hardened runtime とタイムスタンプを付ける
+OPTS=""
+if [ "$SIGN" != "-" ] && security find-identity -v -p codesigning | grep -F "$SIGN" | grep -q "Developer ID Application"; then
+    OPTS="--options runtime --timestamp"
+fi
+codesign --force $OPTS --sign "$SIGN" --entitlements Resources/Widget.entitlements "$APPEX"
+codesign --force $OPTS --sign "$SIGN" "$APP"
 echo "built: $APP"

@@ -2,6 +2,7 @@
 # ビルドして ~/Applications に置き、ログイン時に起動する LaunchAgent を登録して、すぐ起動する。
 #   ./scripts/install.sh               インストール / 更新
 #   ./scripts/install.sh --uninstall   自動起動を外してアプリを消す
+#   SKIP_BUILD=1 ./scripts/install.sh  ビルドせず dist/ にあるもの（公証済みのものなど）を入れる
 set -eu
 cd "$(dirname "$0")/.."
 LABEL=jp.co.yoshinani.desk-vitals
@@ -13,7 +14,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     defaults delete "$LABEL" 2>/dev/null || true
     echo "removed"; exit 0
 fi
-./scripts/build-app.sh
+[ "${SKIP_BUILD:-}" = 1 ] || ./scripts/build-app.sh
 mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 rm -rf "$APP"
 ditto "dist/Desk Vitals.app" "$APP"
