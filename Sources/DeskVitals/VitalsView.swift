@@ -237,6 +237,12 @@ final class VitalsView: NSView {
         return "\(Int(t / 86400))日前"
     }
 
+    /// 単位なしの GB（「27/32G」用。狭いので10以上は整数）
+    private static func num(_ b: UInt64) -> String {
+        let g = Double(b) / 1_073_741_824
+        return g >= 10 ? String(format: "%.0f", g) : String(format: "%.1f", g)
+    }
+
     private func peerSection(_ p: inout Painter) {
         let x0 = p.x0, w = p.w
         section(&p, "ほかのマシン（Tailscale）")
@@ -263,15 +269,15 @@ final class VitalsView: NSView {
             let diskR = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
             let parts: [(String, String, NSColor)] = [
                 ("CPU", Fmt.pct(s.cpu), color(s.cpu / 100)),
-                ("メモリ", "\(Fmt.gb(s.memUsed))/\(Fmt.gb(s.memTotal))",
+                ("メモリ", "\(Self.num(s.memUsed))/\(Self.num(s.memTotal))G",
                  s.pressure >= 4 ? bad : s.pressure >= 2 ? warn : color(memR, warnAt: 0.85, badAt: 0.95)),
-                (s.swapLabel ?? "スワップ", Fmt.gb(s.swapUsed), color(swR)),
-                ("空き", Fmt.gb(s.diskFree), color(diskR, warnAt: 0.8, badAt: 0.9)),
+                (s.swapLabel ?? "スワップ", Self.num(s.swapUsed) + "G", color(swR)),
+                ("空き", Self.num(s.diskFree) + "G", color(diskR, warnAt: 0.8, badAt: 0.9)),
             ]
-            var x = x0 + 8
+            var x = x0 + 8   // 狭いので単位は G だけにする
             for (name, val, c) in parts {
                 p.text(name, small, dim, x: x); x += p.textSize(name, small) + 3
-                p.text(val, small, c, x: x); x += p.textSize(val, small) + 10
+                p.text(val, small, c, x: x); x += p.textSize(val, small) + 9
             }
             p.y += lh
             if let a = s.alerts.first {
@@ -283,7 +289,7 @@ final class VitalsView: NSView {
                 for u in top {
                     p.text(u.claude ? "Claude" : "Codex", small, u.claude ? claudeTag : codexTag, x: x0 + 8)
                     let name = u.label == "Codex 本体" || u.label == "Codex 内部" ? u.label : alias(u.label, kind: u.claude ? "claude" : "codex")
-                    row(&p, name, u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), indent: 48)
+                    row(&p, name, u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), indent: 44)
                 }
             } else {
                 for g in (s.groups ?? []).prefix(2) {

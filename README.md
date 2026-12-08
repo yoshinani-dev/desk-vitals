@@ -106,6 +106,46 @@ macOS の正式なウィジェットも同梱しています（`Desk Vitals.app/
 - 署名はアドホックでも動く可能性はありますが、ウィジェットの一覧に出るのを確認できたのは Apple Development の証明書で署名した場合です（`SIGN_IDENTITY="<証明書の名前>" ./scripts/install.sh`）
 - ウィジェットだけ使いたい場合は、常駐のウィンドウを右クリック →「位置を右上に戻す」で隅に寄せるか、そのまま他のウィンドウの裏に置いてください（隠れている間は描画しません）
 
+## ほかのマシン（Tailscale）
+
+[Tailscale](https://tailscale.com/) でつないだ Windows や別の Mac の値も、左の列の下の「ほかのマシン（Tailscale）」に出します。
+
+| 行 | 中身 |
+| --- | --- |
+| 1行目 | マシンの名前、OS、直結か中継か（DERP のサーバー名）、値がいつのものか。オフラインなら最後に見えた時刻 |
+| 2行目 | CPU・メモリ・スワップ（Windows は「コミット」）・空き容量。狭いので単位は G だけ |
+| 注意 | 相手の異常の目印の1件目 |
+| セッション | メモリの多い Claude Code / Codex のセッション3件。無ければプロセス名ごとの上位2件 |
+
+- マシンの一覧は、この Mac の Tailscale の CLI（`/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`）に1分に1回だけ聞きます。パソコン（Windows・macOS・Linux）だけを出します
+- 値は、相手が `http://<Tailscale のアドレス>:47800/vitals` で返す JSON（`WidgetSnapshot` と同じ形）を、表示を更新するたびに取ります（見えている間は8秒ごと、隠れている間は取りません）
+- 相手に何も入っていなければ「応答なし」、Desk Vitals が止まっていれば「Desk Vitals が動いていない」と出します
+
+### 見せる側：Mac
+
+右クリックの「Tailscale でこのマシンの値を見せる」をオンにします（既定はオフ）。Tailscale のアドレス（100.64.0.0/10）にだけ待ち受けるので、LAN やインターネットからは届きません。Tailscale のアドレスが後から付いたり変わったりしたときは、1分以内に待ち受け直します。
+
+初めて通信するときに macOS が「ローカルネットワーク」の許可を求めます。許可しないと、待ち受けていても接続が届きません（「システム設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で Desk Vitals をオン）。見る側の Mac でも同じ許可が要ります。
+
+返す値はセッションのタイトルや案件名も含みます。Tailscale のネットワークを他人と共有している場合はオンにしないでください。見る側で「名前を伏せる」をオンにすると、表示では伏せます。
+
+### 見せる側：Windows
+
+`windows-agent/` の常駐プログラム（`desk-vitals-agent.exe`、Go）を入れます。
+
+```bash
+./scripts/build-windows-agent.sh   # dist/desk-vitals-agent-amd64.exe と -arm64.exe（Go 1.22 以降。外部のモジュールは使わない）
+```
+
+- Windows でダブルクリックすると、`%LOCALAPPDATA%\DeskVitals` に自分を置き、ログイン時に起動するよう登録して（`HKCU\…\Run`）、そのまま起動します。外すときは `desk-vitals-agent.exe uninstall`
+- 署名していないので、SmartScreen の警告が出たら「詳細情報」→「実行」。待ち受けを始めるときに Windows ファイアウォールの確認が出たら許可します
+- 値は聞かれたときだけ測ります（4秒以内の2回目は前の値を返します）。聞かれなければ何もしません
+- CPU は `GetSystemTimes`、メモリは `GlobalMemoryStatusEx`、空き容量はシステムドライブの `GetDiskFreeSpaceEx`、プロセスは Toolhelp のスナップショットと `GetProcessTimes`・`K32GetProcessMemoryInfo`（ワーキングセット）
+- Windows にはスワップの使用量に当たる値が素直に取れないので、代わりにコミット済みメモリ（タスクマネージャーの「コミット済み」）を「コミット」として出します。メモリプレッシャーはコミットの割合から決めます（90% 以上で警告、97% 以上で危険）。ロードアベレージと圧縮メモリは出しません
+- セッション：Claude Code の本体（`claude.exe`。Claude デスクトップアプリ本体と Electron のプロセスは除く。npm で入れたものは `node` のコマンドラインで判断）1つを1セッションとして、子孫のプロセスを足します。タイトルは `--resume` の ID を `%APPDATA%\Claude\claude-code-sessions` の記録から引きます（Mac と同じ形で記録されている前提。見つからなければ「Claude Code（pid N）」）。Codex は `codex.exe` ごとで、app-server は「Codex 本体」
+- 案件ごとの集計はしません（ほかのプロセスの作業ディレクトリを読むのが重いため）
+- 動作確認用に `desk-vitals-agent.exe once` で、測った値を `%TEMP%\desk-vitals-once.json` に書きます
+
 ## 見た目と置き場所
 
 枠のないウィンドウ（幅 630pt。左に全体の数値とプロセス名ごと、右にセッションと案件ごと）を、デスクトップのアイコンの1つ上の層に置きます。普通のウィンドウより下にあるので作業の邪魔をせず、デスクトップを表示すると見えます。すべての操作スペースに出ます。Dock とメニューバーには何も出しません。

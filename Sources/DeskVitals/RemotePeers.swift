@@ -90,9 +90,7 @@ final class RemotePeers {
                 } else {
                     switch (err as? URLError)?.code {
                     case .cannotConnectToHost?: msg = "Desk Vitals が動いていない"
-                    case .timedOut?: msg = "応答なし（ファイアウォール？）"
-                    case nil: msg = "応答なし"
-                    default: msg = "つながらない"
+                    default: msg = "応答なし"
                     }
                 }
                 DispatchQueue.main.async {
