@@ -108,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.layer?.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
         view.onClick = { [weak self] in self?.update(refreshProjects: true) }
         view.onMenu = { [weak self] e in self?.showMenu(e) }
+        view.onLayoutChange = { [weak self] in self?.resizeKeepingTop() }
         panel.contentView = view
 
         // Tailscale：ほかのマシンの値を集める。この Mac の値を見せるのは、メニューでオンにしたときだけ
@@ -153,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ticks % Self.hiddenEvery == 0 {
                 latest = model.tick()
                 writeWidgetSnapshot(latest)
+                relieveMemory()
             }
             return
         }
@@ -162,6 +164,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         resizeKeepingTop()
         writeWidgetSnapshot(latest)
         if refreshProjects || ticks % Self.processEvery == 0 { peers.update() }
+        relieveMemory()
+    }
+
+    /// プロセスの一覧を作るたびに一時的なメモリを使って返すが、malloc は返された分を手元に持ち続ける。
+    /// 1分に1回、使っていない分を OS に返す（常駐の見かけのメモリを小さく保つため）
+    private var lastRelief = Date.distantPast
+    private func relieveMemory() {
+        guard Date().timeIntervalSince(lastRelief) >= 60 else { return }
+        lastRelief = Date()
+        malloc_zone_pressure_relief(nil, 0)
     }
 
     /// ほかのマシンへ返す値。隠れている間は32秒に1回しか測らないので、古ければその場で測り直す
@@ -202,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sessions: st.sessions.prefix(sessions).map {
                 .init(claude: $0.kind == .claude, label: raw ? $0.label : view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
             },
-            groups: st.topMemory.map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
+            groups: st.topMemory.prefix(14).map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
             projects: st.projects.prefix(projects).map { .init(label: raw ? $0.name : view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) },
             netIn: s.netIn, netOut: s.netOut)
     }
@@ -255,6 +267,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: "案件を今すぐ割り当て直す", action: #selector(refreshNow), keyEquivalent: "").target = self
         m.addItem(withTitle: "位置を右上に戻す", action: #selector(resetPositionAction), keyEquivalent: "").target = self
+        m.addItem(.separator())
+
+        // 表示する項目と行数、高さ
+        let st = view.settings
+        let items = NSMenu()
+        for i in DisplaySettings.Item.allCases {
+            let it = items.addItem(withTitle: i.title, action: #selector(toggleItem(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = i.rawValue
+            it.state = st.shows(i) ? .on : .off
+            if i == .netGraph { it.indentationLevel = 1; it.isEnabled = st.shows(.net) }
+        }
+        items.addItem(.separator())
+        let all = items.addItem(withTitle: "すべて出す", action: #selector(showAllItems), keyEquivalent: "")
+        all.target = self
+        m.addItem(withTitle: "表示する項目", action: nil, keyEquivalent: "").submenu = items
+
+        let rows = NSMenu()
+        for l in DisplaySettings.List.allCases {
+            let sub = NSMenu()
+            let cur = st.rows[l] ?? l.defaultRows
+            for n in DisplaySettings.List.choices {
+                let title = (n == 0 ? "すべて" : "\(n) 行") + (n == l.defaultRows ? "（最初の設定）" : "")
+                let it = sub.addItem(withTitle: title, action: #selector(setRows(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = [l.rawValue, n] as [Any]
+                it.state = cur == n ? .on : .off
+            }
+            let label = "\(l.title)：" + (cur == 0 ? "すべて" : "\(cur) 行まで")
+            rows.addItem(withTitle: label, action: nil, keyEquivalent: "").submenu = sub
+        }
+        m.addItem(withTitle: "行数", action: nil, keyEquivalent: "").submenu = rows
+
+        let fit = m.addItem(withTitle: "高さを中身に合わせる", action: #selector(fitHeight), keyEquivalent: "")
+        fit.target = self
+        fit.state = st.height == nil ? .on : .off
+        let fixed = m.addItem(withTitle: st.height.map { "高さを固定（今は \(Int($0))pt。下の端をドラッグで変える）" }
+                              ?? "高さを固定（下の端をドラッグで変える）", action: #selector(fixHeight), keyEquivalent: "")
+        fixed.target = self
+        fixed.state = st.height == nil ? .off : .on
+        m.addItem(.separator())
         let anon = m.addItem(withTitle: "名前を伏せる（スクリーンショット用）", action: #selector(toggleAnonymize), keyEquivalent: "")
         anon.target = self
         anon.state = view.anonymize ? .on : .off
@@ -277,6 +330,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(view.anonymize, forKey: "anonymize")
     }
     @objc private func resetPositionAction() { resetPosition() }
+    @objc private func toggleItem(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let i = DisplaySettings.Item(rawValue: raw) else { return }
+        if view.settings.hidden.contains(i) { view.settings.hidden.remove(i) } else { view.settings.hidden.insert(i) }
+    }
+    @objc private func showAllItems() { view.settings.hidden = [] }
+    @objc private func setRows(_ sender: NSMenuItem) {
+        guard let a = sender.representedObject as? [Any], let raw = a.first as? String,
+              let l = DisplaySettings.List(rawValue: raw), let n = a.last as? Int else { return }
+        view.settings.rows[l] = n == l.defaultRows ? nil : n
+    }
+    @objc private func fitHeight() { view.settings.height = nil }
+    /// 今の高さで固定する（あとは下の端のドラッグで変える）
+    @objc private func fixHeight() { view.settings.height = Double(panel.frame.height) }
     @objc private func toggleShare() {
         server.enabled.toggle()
         UserDefaults.standard.set(server.enabled, forKey: "shareOverTailscale")

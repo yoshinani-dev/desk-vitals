@@ -7,6 +7,18 @@ final class VitalsView: NSView {
     var peers: [RemotePeers.Peer] = [] { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
+    /// 高さや表示する項目が変わったとき（ウィンドウの大きさを合わせ直す）
+    var onLayoutChange: (() -> Void)?
+
+    /// 何をどれだけ出すか（右クリックのメニューと、下の端のドラッグで変える）
+    var settings = DisplaySettings.load() {
+        didSet {
+            guard settings != oldValue else { return }
+            settings.save()
+            needsDisplay = true
+            onLayoutChange?()
+        }
+    }
 
     static let width: CGFloat = 630
     private let pad: CGFloat = 12
@@ -69,10 +81,50 @@ final class VitalsView: NSView {
     // MARK: - 描画
 
     override func draw(_ dirtyRect: NSRect) {
+        prepareCaps()
         _ = layout(draw: true)
+        // 下の端のつまみ（ドラッグで高さを変える。ダブルクリックで中身に合わせる）
+        NSColor(white: 1, alpha: settings.height == nil ? 0.14 : 0.3).setFill()
+        NSBezierPath(roundedRect: NSRect(x: bounds.midX - 18, y: bounds.height - 6, width: 36, height: 3),
+                     xRadius: 1.5, yRadius: 1.5).fill()
     }
 
-    func contentHeight() -> CGFloat { layout(draw: false) }
+    /// ウィンドウの高さ。高さを決めてあればその値、無ければ中身の高さ
+    func contentHeight() -> CGFloat {
+        if let h = settings.height { return CGFloat(h) }
+        prepareCaps()
+        return layout(draw: false)
+    }
+
+    // MARK: - リストの行数
+
+    /// 実際に出す行数。設定の上限から始め、高さを決めてあるときはそこに収まるまで減らす
+    private struct Caps { var topMemory = 0, topCPU = 0, sessions = 0, projects = 0 }
+    private var caps = Caps()
+    static let minHeight: CGFloat = 80
+
+    private func prepareCaps() {
+        func cap(_ l: DisplaySettings.List, _ n: Int) -> Int {
+            settings.shows(DisplaySettings.Item(rawValue: l.rawValue)!) ? min(settings.rowLimit(l), n) : 0
+        }
+        caps = Caps(topMemory: cap(.topMemory, state.topMemory.count), topCPU: cap(.topCPU, state.topCPU.count),
+                    sessions: cap(.sessions, state.sessions.count), projects: cap(.projects, state.projects.count))
+        guard let h = settings.height else { return }
+        let target = CGFloat(h)
+        // 高さを測るだけなら文字を描かないので軽い。1行ずつ、多いほうのリストから減らす
+        for _ in 0..<300 {
+            var changed = false
+            if leftColumn(draw: false, x0: pad, w: leftWidth - pad * 2) > target {
+                if caps.topMemory > 0, caps.topMemory >= caps.topCPU { caps.topMemory -= 1; changed = true }
+                else if caps.topCPU > 0 { caps.topCPU -= 1; changed = true }
+            }
+            if rightColumn(draw: false, x0: leftWidth + pad / 2, w: rightWidth - pad * 1.5) > target {
+                if caps.sessions > 0, caps.sessions >= caps.projects { caps.sessions -= 1; changed = true }
+                else if caps.projects > 0 { caps.projects -= 1; changed = true }
+            }
+            if !changed { break }
+        }
+    }
 
     private func color(_ ratio: Double, warnAt: Double = 0.75, badAt: Double = 0.9) -> NSColor {
         ratio >= badAt ? bad : ratio >= warnAt ? warn : ok
@@ -90,8 +142,6 @@ final class VitalsView: NSView {
     /// 見出しの「メモリ」「CPU」の位置（クリックで並び順を変える）
     private var sortTargets: [(rect: NSRect, apply: () -> Void)] = []
 
-    static let sessionRows = 34
-    static let projectRows = 20
     private let leftWidth: CGFloat = 300
     private let rightWidth: CGFloat = 330
 
@@ -186,39 +236,77 @@ final class VitalsView: NSView {
             bar(ratio, c)
         }
 
+        let show = settings.shows
         // 異常の目印
-        for al in state.alerts {
-            p.text("⚠︎ " + al.text, value, al.critical ? bad : warn, x: x0, width: w)
+        if show(.alerts) {
+            for al in state.alerts {
+                p.text("⚠︎ " + al.text, value, al.critical ? bad : warn, x: x0, width: w)
+                p.y += lh
+            }
+            if !state.alerts.isEmpty { p.y += 4 }
+        }
+
+        if show(.cpu) {
+            let cpu = s.cpuPercent / 100
+            metric("CPU", Fmt.pct(s.cpuPercent), "load " + s.load.map(Fmt.one).joined(separator: " · "), cpu, color(cpu))
+        }
+
+        if show(.memory) {
+            let memR = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
+            metric("メモリ", "\(Fmt.gb(s.memUsed)) / \(Fmt.gb(s.memTotal))", "圧縮 \(Fmt.gb(s.memCompressed))", memR,
+                   s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok)
+            p.y -= 4
+            p.text("プレッシャー", small, dim, x: x0)
+            p.text(Fmt.pressure(s.pressureLevel), small, s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok, x: x0 + 62)
+            p.text("\(state.processCount) プロセス", small, dim, x: x0 + w, right: true)
             p.y += lh
         }
-        if !state.alerts.isEmpty { p.y += 4 }
 
-        let cpu = s.cpuPercent / 100
-        metric("CPU", Fmt.pct(s.cpuPercent), "load " + s.load.map(Fmt.one).joined(separator: " · "), cpu, color(cpu))
+        if show(.swap) {
+            // バーは搭載メモリに対する量（確保された量に対する割合は、macOS ではいつも高いので使わない）
+            let swR = s.memTotal > 0 ? Double(s.swapUsed) / Double(s.memTotal) : 0
+            metric("スワップ", Fmt.gb(s.swapUsed), "メモリの \(Int(swR * 100))%・確保 \(Fmt.gb(s.swapTotal))", swR, color(swR, warnAt: 0.25, badAt: 0.5))
+        }
 
-        let memR = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
-        metric("メモリ", "\(Fmt.gb(s.memUsed)) / \(Fmt.gb(s.memTotal))", "圧縮 \(Fmt.gb(s.memCompressed))", memR,
-               s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok)
-        p.y -= 4
-        p.text("プレッシャー", small, dim, x: x0)
-        p.text(Fmt.pressure(s.pressureLevel), small, s.pressureLevel >= 4 ? bad : s.pressureLevel >= 2 ? warn : ok, x: x0 + 62)
-        p.text("\(state.processCount) プロセス", small, dim, x: x0 + w, right: true)
-        p.y += lh
+        if show(.disk) {
+            let diskUsed = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
+            metric("空き容量", Fmt.gb(s.diskFree), "全体 \(Fmt.gb(s.diskTotal))", diskUsed, color(diskUsed, warnAt: 0.8, badAt: 0.9))
+        }
 
-        // バーは搭載メモリに対する量（確保された量に対する割合は、macOS ではいつも高いので使わない）
-        let swR = s.memTotal > 0 ? Double(s.swapUsed) / Double(s.memTotal) : 0
-        metric("スワップ", Fmt.gb(s.swapUsed), "メモリの \(Int(swR * 100))%・確保 \(Fmt.gb(s.swapTotal))", swR, color(swR, warnAt: 0.25, badAt: 0.5))
+        if show(.net) {
+            // ネットワーク：今の速度と、直近5分のグラフ（受信は面、送信は線）
+            p.text("ネット", label, dim, x: x0)
+            p.text("↓", value, netIn, x: x0 + 52)
+            p.text(Fmt.rate(s.netIn), big, fg, x: x0 + 63)
+            p.text("↑", value, netOut, x: x0 + 150)
+            p.text(Fmt.rate(s.netOut), big, fg, x: x0 + 161)
+            p.y += lh + 3
+            if show(.netGraph) { netGraph(&p) }
+        }
 
-        let diskUsed = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
-        metric("空き容量", Fmt.gb(s.diskFree), "全体 \(Fmt.gb(s.diskTotal))", diskUsed, color(diskUsed, warnAt: 0.8, badAt: 0.9))
+        if caps.topMemory > 0 {
+            section(&p, "メモリ上位（プロセス名ごと）", "メモリ   CPU")
+            for g in state.topMemory.prefix(caps.topMemory) { row(&p, g.name, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu)) }
+        }
 
-        // ネットワーク：今の速度と、直近5分のグラフ（受信は面、送信は線）
-        p.text("ネット", label, dim, x: x0)
-        p.text("↓", value, netIn, x: x0 + 52)
-        p.text(Fmt.rate(s.netIn), big, fg, x: x0 + 63)
-        p.text("↑", value, netOut, x: x0 + 150)
-        p.text(Fmt.rate(s.netOut), big, fg, x: x0 + 161)
-        p.y += lh + 3
+        if caps.topCPU > 0 {
+            section(&p, "CPU上位（プロセス名ごと）", "CPU   メモリ")
+            for g in state.topCPU.prefix(caps.topCPU) {
+                row(&p, g.name, g.count, Fmt.pct(g.cpu), Fmt.mem(g.memory), hot: g.count <= 2 && g.cpu >= VitalsModel.busyCPU)
+            }
+        }
+        if show(.hints) {
+            p.y += 2
+            p.text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
+            p.y += lh
+        }
+
+        if show(.peers), !peers.isEmpty { peerSection(&p) }
+        return p.y + pad - 4
+    }
+
+    private func netGraph(_ p: inout Painter) {
+        let x0 = p.x0, w = p.w, draw = p.draw
         let hist = state.netHistory
         let realPeak = hist.map { max($0.0, $0.1) }.max() ?? 0
         let peak = max(realPeak, 125_000)   // 最低でも 1 Mbps の目盛り
@@ -246,22 +334,6 @@ final class VitalsView: NSView {
         p.y += 20
         p.text("5分の最大 \(Fmt.rate(realPeak))", small, dim, x: x0 + w, right: true)
         p.y += lh
-
-        section(&p, "メモリ上位（プロセス名ごと）", "メモリ   CPU")
-        for g in state.topMemory { row(&p, g.name, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu)) }
-
-        if !state.topCPU.isEmpty {
-            section(&p, "CPU上位（プロセス名ごと）", "CPU   メモリ")
-            for g in state.topCPU {
-                row(&p, g.name, g.count, Fmt.pct(g.cpu), Fmt.mem(g.memory), hot: g.count <= 2 && g.cpu >= VitalsModel.busyCPU)
-            }
-        }
-        p.y += 2
-        p.text("\(Fmt.time(state.updatedAt)) 更新", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
-        p.y += lh
-
-        if !peers.isEmpty { peerSection(&p) }
-        return p.y + pad - 4
     }
 
     // MARK: - ほかのマシン（Tailscale）
@@ -355,74 +427,107 @@ final class VitalsView: NSView {
             ? state.sessions.sorted { ($0.cpu, $0.memory) > ($1.cpu, $1.memory) }
             : state.sessions.sorted { $0.memory > $1.memory }
         let claudeCount = state.sessions.filter { $0.kind == .claude }.count
+        if settings.shows(.sessions) {
         sortableSection(&p, "セッション", sessionSort,
                         note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)") { [weak self] in self?.sessionSort = $0 }
         if sessions.isEmpty {
             p.text("Claude / Codex のセッションなし", value, dim, x: x0); p.y += lh
         }
-        for u in sessions.prefix(Self.sessionRows) {
+        for u in sessions.prefix(caps.sessions) {
             p.text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: x0)
             let hot = u.cpu >= VitalsModel.busyCPU || u.memory >= VitalsModel.bigProcess
             row(&p, sessionLabel(u), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot: hot, indent: 40)
         }
-        if sessions.count > Self.sessionRows {
-            let rest = sessions.dropFirst(Self.sessionRows)
+        if sessions.count > caps.sessions {
+            let rest = sessions.dropFirst(caps.sessions)
             p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0 + 40)
             p.y += lh
+        }
         }
 
         // 案件ごと
         let projects = projectSort == .cpu
             ? state.projects.sorted { ($0.cpu, $0.memory) > ($1.cpu, $1.memory) }
             : state.projects.sorted { $0.memory > $1.memory }
+        if settings.shows(.projects) {
         sortableSection(&p, "案件ごと", projectSort,
                         note: state.projectsAt.map { "\(Fmt.time($0)) 割り当て" } ?? "") { [weak self] in self?.projectSort = $0 }
         if projects.isEmpty {
             p.text("該当するプロセスなし", value, dim, x: x0); p.y += lh
         }
-        for u in projects.prefix(Self.projectRows) {
+        for u in projects.prefix(caps.projects) {
             row(&p, alias(u.name, kind: "project"), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu))
         }
-        if projects.count > Self.projectRows {
-            let rest = projects.dropFirst(Self.projectRows)
+        if projects.count > caps.projects {
+            let rest = projects.dropFirst(caps.projects)
             p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0)
             p.y += lh
         }
-        p.y += 2
-        p.text("見出しのメモリ・CPU で並び替え／ほかの場所のクリックで割り当て直し", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
-        p.y += lh
+        }
+        if settings.shows(.hints) {
+            p.y += 2
+            p.text("見出しで並び替え／クリックで割り当て直し／下の端で高さ", small, NSColor(white: 1, alpha: 0.35), x: x0 + w, right: true)
+            p.y += lh
+        }
         return p.y + pad - 4
     }
 
-    // MARK: - マウス（ドラッグで移動、クリックで案件を集計し直す、右クリックでメニュー）
+    // MARK: - マウス（ドラッグで移動、下の端のドラッグで高さ、クリックで案件を集計し直す、右クリックでメニュー）
 
     private var dragStart: NSPoint?
-    private var originStart: NSPoint?
+    private var frameStart: NSRect?
     private var dragged = false
+    private var resizing = false
+    /// 下の端からこの幅の帯をつかむと高さを変える
+    private let grip: CGFloat = 8
+
+    override func resetCursorRects() {
+        addCursorRect(NSRect(x: 0, y: bounds.height - grip, width: bounds.width, height: grip), cursor: .resizeUpDown)
+    }
 
     override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        resizing = local.y >= bounds.height - grip
+        if resizing, event.clickCount == 2 {
+            settings.height = nil   // ダブルクリックで中身に合わせる
+            resizing = false
+            dragStart = nil
+            return
+        }
         dragStart = NSEvent.mouseLocation
-        originStart = window?.frame.origin
+        frameStart = window?.frame
         dragged = false
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let s = dragStart, let o = originStart, let win = window else { return }
+        guard let s = dragStart, let f = frameStart, let win = window else { return }
         let p = NSEvent.mouseLocation
         if abs(p.x - s.x) + abs(p.y - s.y) > 3 { dragged = true }
-        if dragged { win.setFrameOrigin(NSPoint(x: o.x + p.x - s.x, y: o.y + p.y - s.y)) }
+        guard dragged else { return }
+        if resizing {
+            // 上の端は動かさず、下の端だけ動かす
+            let h = max(Self.minHeight, (f.height - (p.y - s.y)).rounded())
+            win.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
+            settings.height = Double(h)
+        } else {
+            win.setFrameOrigin(NSPoint(x: f.minX + p.x - s.x, y: f.minY + p.y - s.y))
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
         if dragged {
             if let f = window?.frame { UserDefaults.standard.set([f.minX, f.maxY], forKey: "topLeft") }
+            if resizing { window?.invalidateCursorRects(for: self); onLayoutChange?() }
+        } else if dragStart == nil || resizing {
+            // ダブルクリックの2回目、または下の端を押しただけ
         } else if let t = sortTargets.first(where: { $0.rect.contains(local) }) {
             t.apply()
         } else {
             onClick?()
         }
         dragStart = nil
+        resizing = false
     }
 
     override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
