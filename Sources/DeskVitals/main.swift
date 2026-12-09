@@ -196,7 +196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(claude: $0.kind == .claude, label: raw ? $0.label : view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
             },
             groups: st.topMemory.map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
-            projects: st.projects.prefix(projects).map { .init(label: raw ? $0.name : view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) })
+            projects: st.projects.prefix(projects).map { .init(label: raw ? $0.name : view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) },
+            netIn: s.netIn, netOut: s.netOut)
     }
 
     private func resizeKeepingTop() {

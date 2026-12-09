@@ -36,6 +36,8 @@ type Snapshot struct {
 	OS            string    `json:"os"`
 	Processes     int       `json:"processes"`
 	SwapLabel     string    `json:"swapLabel"`
+	NetIn         *float64  `json:"netIn,omitempty"`  // 受信（バイト/秒）
+	NetOut        *float64  `json:"netOut,omitempty"` // 送信（バイト/秒）
 }
 
 type Session struct {
@@ -71,6 +73,7 @@ type sampler struct {
 	info      map[uint32]procInfo
 	busySince map[uint32]time.Time
 	titles    sessionTitles
+	net       netMeter
 }
 
 type procInfo struct {
@@ -119,6 +122,10 @@ func (s *sampler) snapshot() *Snapshot {
 		drive = "C:"
 	}
 	snap.DiskFree, snap.DiskTotal, _ = diskFree(drive + `\`)
+
+	if in, out, ok := s.net.rate(now); ok {
+		snap.NetIn, snap.NetOut = &in, &out
+	}
 
 	procs := s.scan(now)
 	snap.Processes = len(procs)

@@ -26,6 +26,8 @@ final class VitalsView: NSView {
     private let claudeTag = NSColor(srgbRed: 0.85, green: 0.55, blue: 0.40, alpha: 1)
     private let codexTag = NSColor(srgbRed: 0.55, green: 0.70, blue: 1.00, alpha: 1)
     private let bad = NSColor(srgbRed: 1.00, green: 0.38, blue: 0.35, alpha: 1)
+    private let netIn = NSColor(srgbRed: 0.40, green: 0.70, blue: 1.00, alpha: 1)
+    private let netOut = NSColor(srgbRed: 0.85, green: 0.60, blue: 1.00, alpha: 1)
 
     override var isFlipped: Bool { true }
 
@@ -210,6 +212,41 @@ final class VitalsView: NSView {
         let diskUsed = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
         metric("空き容量", Fmt.gb(s.diskFree), "全体 \(Fmt.gb(s.diskTotal))", diskUsed, color(diskUsed, warnAt: 0.8, badAt: 0.9))
 
+        // ネットワーク：今の速度と、直近5分のグラフ（受信は面、送信は線）
+        p.text("ネット", label, dim, x: x0)
+        p.text("↓", value, netIn, x: x0 + 52)
+        p.text(Fmt.rate(s.netIn), big, fg, x: x0 + 63)
+        p.text("↑", value, netOut, x: x0 + 150)
+        p.text(Fmt.rate(s.netOut), big, fg, x: x0 + 161)
+        p.y += lh + 3
+        let hist = state.netHistory
+        let realPeak = hist.map { max($0.0, $0.1) }.max() ?? 0
+        let peak = max(realPeak, 125_000)   // 最低でも 1 Mbps の目盛り
+        if draw {
+            let gh: CGFloat = 20, base = p.y + gh
+            let r = NSRect(x: x0, y: p.y, width: w, height: gh)
+            track.withAlphaComponent(0.06).setFill(); NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+            let step = w / CGFloat(VitalsState.netHistoryMax - 1)
+            let start = x0 + w - step * CGFloat(max(hist.count - 1, 0))
+            func yv(_ v: Double) -> CGFloat { base - CGFloat(v / peak) * (gh - 1) }
+            if hist.count >= 2 {
+                let area = NSBezierPath()
+                area.move(to: NSPoint(x: start, y: base))
+                for (i, h) in hist.enumerated() { area.line(to: NSPoint(x: start + step * CGFloat(i), y: yv(h.0))) }
+                area.line(to: NSPoint(x: x0 + w, y: base)); area.close()
+                netIn.withAlphaComponent(0.45).setFill(); area.fill()
+                let line = NSBezierPath(); line.lineWidth = 1.2
+                for (i, h) in hist.enumerated() {
+                    let pt = NSPoint(x: start + step * CGFloat(i), y: yv(h.1))
+                    i == 0 ? line.move(to: pt) : line.line(to: pt)
+                }
+                netOut.setStroke(); line.stroke()
+            }
+        }
+        p.y += 20
+        p.text("5分の最大 \(Fmt.rate(realPeak))", small, dim, x: x0 + w, right: true)
+        p.y += lh
+
         section(&p, "メモリ上位（プロセス名ごと）", "メモリ   CPU")
         for g in state.topMemory { row(&p, g.name, g.count, Fmt.mem(g.memory), Fmt.pct(g.cpu)) }
 
@@ -284,6 +321,12 @@ final class VitalsView: NSView {
                 p.text(val, small, c, x: x); x += p.textSize(val, small) + 9
             }
             p.y += lh
+            if let i = s.netIn, let o = s.netOut {
+                p.text("ネット", small, dim, x: x0 + 8)
+                let t = "↓ \(Fmt.rate(i))   ↑ \(Fmt.rate(o))"
+                p.text(t, small, fg, x: x0 + 8 + p.textSize("ネット", small) + 3)
+                p.y += lh
+            }
             if let a = s.alerts.first {
                 p.text("⚠︎ " + a, small, warn, x: x0 + 8, width: w - 8); p.y += lh
             }

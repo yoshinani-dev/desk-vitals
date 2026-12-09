@@ -41,6 +41,9 @@ struct WidgetSnapshot: Codable {
     var processes: Int? = nil
     /// スワップ欄の名前。Windows はページファイルではなくコミット済みメモリを入れるので「コミット」にする
     var swapLabel: String? = nil
+    /// 通信速度（バイト/秒）。有線・Wi-Fi の合計
+    var netIn: Double? = nil
+    var netOut: Double? = nil
 
     /// ~/Library/Application Support/DeskVitals/widget.json
     /// ウィジェットは本当のホームディレクトリをこのパスで読む（entitlements の一時的な例外で許可する）。

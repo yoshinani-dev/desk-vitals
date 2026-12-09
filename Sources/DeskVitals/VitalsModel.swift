@@ -16,6 +16,9 @@ struct VitalsState {
     var alerts: [Alert] = []
     var processCount = 0
     var updatedAt = Date()
+    /// 通信速度の履歴（受信, 送信。バイト/秒）。古い順で最大 netHistoryMax 件
+    var netHistory: [(Double, Double)] = []
+    static let netHistoryMax = 75   // 4秒ごとで5分
 }
 
 /// 数値を集めて、表示用の状態と異常の目印を作る。
@@ -41,6 +44,8 @@ final class VitalsModel {
         var st = last
         st.system = sampler.sample()
         st.updatedAt = Date()
+        st.netHistory.append((st.system.netIn, st.system.netOut))
+        if st.netHistory.count > VitalsState.netHistoryMax { st.netHistory.removeFirst(st.netHistory.count - VitalsState.netHistoryMax) }
         if scanProcesses || lastProcs.isEmpty {
             let procs = scanner.scan()
             lastProcs = procs
@@ -115,6 +120,14 @@ enum Fmt {
     static func mem(_ b: UInt64) -> String {
         b >= 1 << 30 ? gb(b) : String(format: "%.0f MB", Double(b) / 1_048_576)
     }
+    /// 通信速度（バイト/秒 → bps 表記。速度テストと同じ単位にそろえる）
+    static func rate(_ bytesPerSec: Double) -> String {
+        let b = bytesPerSec * 8
+        if b >= 1e9 { return String(format: "%.1f Gbps", b / 1e9) }
+        if b >= 1e7 { return String(format: "%.0f Mbps", b / 1e6) }
+        if b >= 1e6 { return String(format: "%.1f Mbps", b / 1e6) }
+        return String(format: "%.0f kbps", b / 1e3)
+    }
     static func one(_ d: Double) -> String { String(format: "%.1f", d) }
     static func pct(_ d: Double) -> String { String(format: "%.0f%%", d) }
     static func duration(_ t: TimeInterval) -> String {
@@ -137,6 +150,7 @@ extension VitalsState {
             "Memory   used \(Fmt.gb(s.memUsed)) / \(Fmt.gb(s.memTotal))  app \(Fmt.gb(s.memApp))  wired \(Fmt.gb(s.memWired))  compressed \(Fmt.gb(s.memCompressed))  cached \(Fmt.gb(s.memCached))  pressure \(s.pressureLevel)",
             "Swap     \(Fmt.gb(s.swapUsed)) / \(Fmt.gb(s.swapTotal))  (\(s.swapUsed / 1_048_576)M / \(s.swapTotal / 1_048_576)M)",
             "Disk     free \(Fmt.gb(s.diskFree)) / \(Fmt.gb(s.diskTotal))",
+            "Net      in \(Fmt.rate(s.netIn))  out \(Fmt.rate(s.netOut))",
             "Procs    \(processCount)",
             "-- top memory",
         ]

@@ -13,6 +13,7 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 | メモリ | 使用済み / 搭載量、圧縮メモリ、メモリプレッシャー、プロセス数 | 4秒 |
 | スワップ | 使用量と、搭載メモリに対する割合（バーもこの割合。25% でオレンジ、50% で赤）。現在の確保量も小さく出す。macOS のスワップは足りなくなると 1GB ずつ増えるので、確保量に対する割合はいつも高く、目安にならない | 4秒 |
 | 空き容量 | `/System/Volumes/Data` の空き（`df` の Avail と同じ）と全体 | 4秒 |
+| ネット | 有線と Wi-Fi（`en*`）の受信 ↓・送信 ↑ の速度（bps）と、直近5分のグラフ（受信は面、送信は線）。Tailscale や VPN の `utun` は中身が `en*` を通る分と重なるので数えない | 4秒 |
 | メモリ上位・CPU上位 | プロセス名ごとの合計（メモリ14件・CPU10件まで）（`node` が何百個あっても1行）。`.app` の中のヘルパーはアプリ名にまとめる（Chrome のタブのレンダラーは「Google Chrome」） | 8秒 |
 | セッション | Claude Code と Codex のセッションごとの合計（34件まで。残りは「ほか N 件」に件数とメモリの合計）。子プロセス（MCP サーバー・dev サーバー・テスト）も含める | 値は8秒、割り当ては5分 |
 | 案件ごと | `~/Development` の案件ごとの合計（20件まで。残りは「ほか N 件」） | 値は8秒、割り当ては5分 |
@@ -32,6 +33,7 @@ YOSHINANI の社内ツールです。Apple Silicon の macOS 14 以降で動き�
 - メモリプレッシャー: `sysctl kern.memorystatus_vm_pressure_level`（1 正常 / 2 警告 / 4 危険）
 - スワップ: `sysctl vm.swapusage`
 - 空き容量: `statfs("/System/Volumes/Data")` の `f_bavail`
+- ネット: `sysctl` の `NET_RT_IFLIST2`（64 ビットの送受信バイト数）を前回との差で割る
 - 自分のユーザーのプロセス: `proc_pid_rusage` の `phys_footprint`（アクティビティモニタの「メモリ」）と CPU 時間の差分
 - root など他ユーザーのプロセス（`BTLEServer`、`WindowServer` など）: カーネルから直接は読めないので、15秒に1回だけ `/bin/ps -Axo pid,%cpu,rss` を呼んで補います。メモリは RSS です
 
@@ -114,6 +116,7 @@ macOS の正式なウィジェットも同梱しています（`Desk Vitals.app/
 | --- | --- |
 | 1行目 | マシンの名前、OS、直結か中継か（DERP のサーバー名）、値がいつのものか。オフラインなら最後に見えた時刻 |
 | 2行目 | CPU・メモリ・スワップ（Windows は「コミット」）・空き容量。狭いので単位は G だけ |
+| 3行目 | ネットの受信・送信の速度（相手が対応しているときだけ） |
 | 注意 | 相手の異常の目印の1件目 |
 | セッション | メモリの多い Claude Code / Codex のセッション3件。無ければプロセス名ごとの上位2件 |
 
@@ -140,7 +143,7 @@ macOS が「ローカルネットワーク」の許可を求めたら許可し�
 - Windows でダブルクリックすると、`%LOCALAPPDATA%\DeskVitals` に自分を置き、ログイン時に起動するよう登録して（`HKCU\…\Run`）、そのまま起動します。外すときは `desk-vitals-agent.exe uninstall`
 - 署名していないので、SmartScreen の警告が出たら「詳細情報」→「実行」。待ち受けを始めるときに Windows ファイアウォールの確認が出たら許可します
 - 値は聞かれたときだけ測ります（4秒以内の2回目は前の値を返します）。聞かれなければ何もしません
-- CPU は `GetSystemTimes`、メモリは `GlobalMemoryStatusEx`、空き容量はシステムドライブの `GetDiskFreeSpaceEx`、プロセスは Toolhelp のスナップショットと `GetProcessTimes`・`K32GetProcessMemoryInfo`（ワーキングセット）
+- CPU は `GetSystemTimes`、メモリは `GlobalMemoryStatusEx`、空き容量はシステムドライブの `GetDiskFreeSpaceEx`、ネットは `GetIfTable`（有線と Wi-Fi。フィルターで同じアダプターが何行も出るので MAC アドレスごとに1つだけ数える）、プロセスは Toolhelp のスナップショットと `GetProcessTimes`・`K32GetProcessMemoryInfo`（ワーキングセット）
 - Windows にはスワップの使用量に当たる値が素直に取れないので、代わりにコミット済みメモリ（タスクマネージャーの「コミット済み」）を「コミット」として出します。メモリプレッシャーはコミットの割合から決めます（90% 以上で警告、97% 以上で危険）。ロードアベレージと圧縮メモリは出しません
 - セッション：Claude Code の本体（`claude.exe`。Claude デスクトップアプリ本体と Electron のプロセスは除く。npm で入れたものは `node` のコマンドラインで判断）1つを1セッションとして、子孫のプロセスを足します。タイトルは `--resume` の ID を `%APPDATA%\Claude\claude-code-sessions` の記録から引きます（Mac と同じ形で記録されている前提。見つからなければ「Claude Code（pid N）」）。Codex は `codex.exe` ごとで、app-server は「Codex 本体」
 - 案件ごとの集計はしません（ほかのプロセスの作業ディレクトリを読むのが重いため）
