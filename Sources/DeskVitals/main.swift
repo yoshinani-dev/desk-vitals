@@ -32,10 +32,17 @@ if CommandLine.arguments.contains("--bench") {
 
 // `DeskVitals --snapshot <png>` は今の値で1枚描いて PNG に書く（README や記事のスクリーンショット用）。
 // 常駐のウィンドウはほかのウィンドウに隠れていると描かないので、その状態でも撮れるようにする。
-// 「名前を伏せる」の設定に従う。
+// 「名前を伏せる」の設定に従う。`--warmup <秒>` を付けると、その間4秒ごとに測ってから撮る（通信速度のグラフを埋める）。
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
     let model = VitalsModel()
     _ = model.tick(refreshProjects: true)
+    if let w = CommandLine.arguments.firstIndex(of: "--warmup"), w + 1 < CommandLine.arguments.count,
+       let secs = Double(CommandLine.arguments[w + 1]), secs > 8 {
+        for _ in 0..<Int((secs - 8) / 4) {
+            Thread.sleep(forTimeInterval: 4)
+            _ = model.tick()
+        }
+    }
     Thread.sleep(forTimeInterval: 8)   // プロセスごとの CPU は差分なので、常駐と同じ8秒あけて測る
     let v = VitalsView(frame: NSRect(x: 0, y: 0, width: VitalsView.width, height: 200))
     v.state = model.tick()
