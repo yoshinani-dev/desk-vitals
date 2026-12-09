@@ -142,6 +142,13 @@ macOS が「ローカルネットワーク」の許可を求めたら許可し�
 
 - Windows でダブルクリックすると、`%LOCALAPPDATA%\DeskVitals` に自分を置き、ログイン時に起動するよう登録して（`HKCU\…\Run`）、そのまま起動します。外すときは `desk-vitals-agent.exe uninstall`
 - 署名していないので、SmartScreen の警告が出たら「詳細情報」→「実行」。待ち受けを始めるときに Windows ファイアウォールの確認が出たら許可します
+- 確認が出ずに Mac からつながらない（`ping` は通るのに 47800 番がタイムアウトする）ときは、管理者の PowerShell で Tailscale のアドレスからの受信だけを許可します
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "Desk Vitals (Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 47800 -RemoteAddress 100.64.0.0/10 -Action Allow
+  ```
+
+  消すときは `Remove-NetFirewallRule -DisplayName "Desk Vitals (Tailscale)"`
 - 値は聞かれたときだけ測ります（4秒以内の2回目は前の値を返します）。聞かれなければ何もしません
 - CPU は `GetSystemTimes`、メモリは `GlobalMemoryStatusEx`、空き容量はシステムドライブの `GetDiskFreeSpaceEx`、ネットは `GetIfTable`（有線と Wi-Fi。フィルターで同じアダプターが何行も出るので MAC アドレスごとに1つだけ数える）、プロセスは Toolhelp のスナップショットと `GetProcessTimes`・`K32GetProcessMemoryInfo`（ワーキングセット）
 - Windows にはスワップの使用量に当たる値が素直に取れないので、代わりにコミット済みメモリ（タスクマネージャーの「コミット済み」）を「コミット」として出します。メモリプレッシャーはコミットの割合から決めます（90% 以上で警告、97% 以上で危険）。ロードアベレージと圧縮メモリは出しません
