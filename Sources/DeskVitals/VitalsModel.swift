@@ -81,9 +81,13 @@ final class VitalsModel {
             a.append(Alert(text: "\(p.name) が CPU \(Int(p.cpu.rounded()))% を \(Fmt.duration(dur))使い続けている", critical: false))
         }
 
-        if s.swapTotal > 0 {
-            let r = Double(s.swapUsed) / Double(s.swapTotal)
-            if r >= 0.9 { a.append(Alert(text: "スワップがほぼ満杯（\(Int(r * 100))%）", critical: true)) }
+        // macOS のスワップは足りなくなると 1GB ずつ増えるので、確保された量に対する割合はいつも高く見える。
+        // 割合ではなく、搭載メモリに対する量で知らせる（半分を超えたら注意、メモリと同じ量を超えたら危険）。
+        if s.memTotal > 0 {
+            let r = Double(s.swapUsed) / Double(s.memTotal)
+            if r >= 0.5 {
+                a.append(Alert(text: "スワップが多い（\(Fmt.gb(s.swapUsed))、メモリの \(Int(r * 100))%）", critical: r >= 1))
+            }
         }
         if s.pressureLevel >= 4 {
             a.append(Alert(text: "メモリプレッシャーが危険", critical: true))

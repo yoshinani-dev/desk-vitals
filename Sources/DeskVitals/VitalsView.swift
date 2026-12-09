@@ -203,8 +203,9 @@ final class VitalsView: NSView {
         p.text("\(state.processCount) プロセス", small, dim, x: x0 + w, right: true)
         p.y += lh
 
-        let swR = s.swapTotal > 0 ? Double(s.swapUsed) / Double(s.swapTotal) : 0
-        metric("スワップ", "\(Fmt.gb(s.swapUsed)) / \(Fmt.gb(s.swapTotal))", "", swR, color(swR))
+        // バーは搭載メモリに対する量（確保された量に対する割合は、macOS ではいつも高いので使わない）
+        let swR = s.memTotal > 0 ? Double(s.swapUsed) / Double(s.memTotal) : 0
+        metric("スワップ", Fmt.gb(s.swapUsed), "メモリの \(Int(swR * 100))%・確保 \(Fmt.gb(s.swapTotal))", swR, color(swR, warnAt: 0.25, badAt: 0.5))
 
         let diskUsed = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
         metric("空き容量", Fmt.gb(s.diskFree), "全体 \(Fmt.gb(s.diskTotal))", diskUsed, color(diskUsed, warnAt: 0.8, badAt: 0.9))
@@ -265,13 +266,16 @@ final class VitalsView: NSView {
 
             // 2行目：CPU・メモリ・スワップ・空き容量（危ないものは色を変える）
             let memR = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
-            let swR = s.swapTotal > 0 ? Double(s.swapUsed) / Double(s.swapTotal) : 0
+            // Mac のスワップは搭載メモリに対する量、Windows のコミットは上限に対する割合で色を決める
+            let swColor = s.swapLabel == nil
+                ? color(s.memTotal > 0 ? Double(s.swapUsed) / Double(s.memTotal) : 0, warnAt: 0.25, badAt: 0.5)
+                : color(s.swapTotal > 0 ? Double(s.swapUsed) / Double(s.swapTotal) : 0)
             let diskR = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
             let parts: [(String, String, NSColor)] = [
                 ("CPU", Fmt.pct(s.cpu), color(s.cpu / 100)),
                 ("メモリ", "\(Self.num(s.memUsed))/\(Self.num(s.memTotal))G",
                  s.pressure >= 4 ? bad : s.pressure >= 2 ? warn : color(memR, warnAt: 0.85, badAt: 0.95)),
-                (s.swapLabel ?? "スワップ", Self.num(s.swapUsed) + "G", color(swR)),
+                (s.swapLabel ?? "スワップ", Self.num(s.swapUsed) + "G", swColor),
                 ("空き", Self.num(s.diskFree) + "G", color(diskR, warnAt: 0.8, badAt: 0.9)),
             ]
             var x = x0 + 8   // 狭いので単位は G だけにする

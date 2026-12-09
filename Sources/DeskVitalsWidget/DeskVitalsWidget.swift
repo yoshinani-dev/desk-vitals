@@ -171,9 +171,11 @@ struct VitalsWidgetView: View {
         let mem = Meter(title: "メモリ", value: F.gb(s.memUsed),
                         sub: family == .systemSmall ? "" : "/ \(F.gb(s.memTotal))・圧縮 \(F.gb(s.memCompressed))・\(F.pressure(s.pressure))",
                         ratio: F.ratio(s.memUsed, s.memTotal), color: F.pressureColor(s.pressure))
-        let swR = F.ratio(s.swapUsed, s.swapTotal)
+        // スワップは搭載メモリに対する量（確保された量に対する割合は、macOS ではいつも高いので使わない）
+        let swR = F.ratio(s.swapUsed, s.memTotal)
         let swap = Meter(title: "スワップ", value: F.gb(s.swapUsed),
-                         sub: family == .systemSmall ? "" : "/ \(F.gb(s.swapTotal))", ratio: swR, color: F.color(swR))
+                         sub: family == .systemSmall ? "" : "メモリの \(Int(swR * 100))%",
+                         ratio: swR, color: F.color(swR, warn: 0.25, bad: 0.5))
         let diskR = 1 - F.ratio(s.diskFree, s.diskTotal)
         let disk = Meter(title: "空き容量", value: F.gb(s.diskFree),
                          sub: family == .systemSmall ? "" : "全体 \(F.gb(s.diskTotal))", ratio: diskR, color: F.color(diskR, warn: 0.8))
@@ -228,7 +230,7 @@ extension WidgetSnapshot {
         at: Date(), cpu: 42, load: [8.1, 9.4, 10.2],
         memUsed: 27 << 30, memTotal: 32 << 30, memCompressed: 9 << 30, pressure: 2,
         swapUsed: 20 << 30, swapTotal: 24 << 30, diskFree: 310 << 30, diskTotal: 926 << 30,
-        alerts: ["スワップがほぼ満杯（90%）"],
+        alerts: ["スワップが多い（20.0 GB、メモリの 62%）"],
         sessions: [.init(claude: true, label: "セッション 1", count: 21, memory: 4 << 30, cpu: 3),
                    .init(claude: false, label: "作業フォルダ 1", count: 3, memory: 1 << 30, cpu: 0)])
 }
