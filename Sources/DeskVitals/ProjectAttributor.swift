@@ -67,7 +67,11 @@ final class ProjectAttributor {
     /// `clients/<c>/<p>` → `<c>/<p>`。`.claude/worktrees/<w>` の中なら ` ⎇<w>` を付ける。
     func project(inPath path: String) -> String? {
         guard let r = path.range(of: devRoot) else { return nil }
-        let rest = path[r.upperBound...].split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        // 引数の中に埋め込まれたパス（Codex の `-c sandbox…={"/Users/…/yoshinani" = "write", …}` など）は、
+        // 引用符や区切りの手前までをパスとみなす
+        let tail = path[r.upperBound...]
+        let end = tail.firstIndex { "\"',;{}[]".contains($0) } ?? tail.endIndex
+        let rest = tail[..<end].split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         guard rest.count >= 2 else { return nil }
         var name: String
         var idx: Int
@@ -106,6 +110,31 @@ enum ProcArgs {
             })
         }
         return out
+    }
+
+    /// 環境変数 `key` の値。読めなければ nil。
+    static func env(_ pid: pid_t, _ key: String, _ buf: inout [CChar]) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = buf.count
+        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return nil }
+        let argc = Int(buf.withUnsafeBytes { $0.load(as: Int32.self) })
+        let prefix = Array((key + "=").utf8).map { CChar(bitPattern: $0) }
+        var seen = 0
+        var i = 4
+        while i < size {
+            while i < size, buf[i] == 0 { i += 1 }
+            let start = i
+            while i < size, buf[i] != 0 { i += 1 }
+            guard i > start else { break }
+            seen += 1
+            // 1つ目は実行パス、続く argc 個が引数、その後ろが環境変数
+            guard seen > argc + 1, i - start > prefix.count,
+                  buf[start..<start + prefix.count].elementsEqual(prefix) else { continue }
+            return buf[(start + prefix.count)..<i].withUnsafeBufferPointer {
+                String(decoding: UnsafeRawBufferPointer($0), as: UTF8.self)
+            }
+        }
+        return nil
     }
 
     static func cwd(_ pid: pid_t) -> String? {

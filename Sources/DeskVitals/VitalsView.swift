@@ -59,7 +59,7 @@ final class VitalsView: NSView {
         let a: String
         switch kind {
         case "claude": a = "セッション \(n)"
-        case "codex": a = "作業フォルダ \(n)"
+        case "codex": a = "Codex \(n)"
         default:
             // 案件名。worktree の印（⎇）は残して、名前だけ伏せる
             let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -73,7 +73,7 @@ final class VitalsView: NSView {
     func projectLabel(_ name: String) -> String { alias(name, kind: "project") }
 
     func sessionLabel(_ u: SessionUsage) -> String {
-        if u.kind == .codex, u.label == "Codex 本体" || u.label == "Codex 内部" { return u.label }
+        if u.kind == .codex, SessionAttributor.fixedLabels.contains(u.label) { return u.label }
         return alias(u.label, kind: u.kind == .claude ? "claude" : "codex")
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -407,7 +407,7 @@ final class VitalsView: NSView {
             if !top.isEmpty {
                 for u in top {
                     p.text(u.claude ? "Claude" : "Codex", small, u.claude ? claudeTag : codexTag, x: x0 + 8)
-                    let name = u.label == "Codex 本体" || u.label == "Codex 内部" ? u.label : alias(u.label, kind: u.claude ? "claude" : "codex")
+                    let name = !u.claude && SessionAttributor.fixedLabels.contains(u.label) ? u.label : alias(u.label, kind: u.claude ? "claude" : "codex")
                     row(&p, name, u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), indent: 44)
                 }
             } else {
