@@ -436,7 +436,9 @@ final class VitalsView: NSView {
         for u in sessions.prefix(caps.sessions) {
             p.text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: x0)
             let hot = u.cpu >= VitalsModel.busyCPU || u.memory >= VitalsModel.bigProcess
-            row(&p, sessionLabel(u), u.count, Fmt.mem(u.memory), Fmt.pct(u.cpu), hot: hot, indent: 40)
+            // count 0 は、コマンドを実行していない Codex のスレッド（メモリは Codex アプリの中で分けられない）
+            row(&p, sessionLabel(u), u.count, u.count == 0 ? "—" : Fmt.mem(u.memory),
+                u.count == 0 ? "—" : Fmt.pct(u.cpu), hot: hot, indent: 40)
         }
         if sessions.count > caps.sessions {
             let rest = sessions.dropFirst(caps.sessions)

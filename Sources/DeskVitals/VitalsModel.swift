@@ -160,7 +160,7 @@ extension VitalsState {
         lines.append("-- projects")
         lines += projects.map { "  \($0.name) ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
         lines.append("-- sessions (pid / processes / memory / cpu)")
-        lines += sessions.map { "  [\($0.kind == .claude ? "Claude" : "Codex")] \($0.label)  pid \($0.rootPID)  ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
+        lines += sessions.map { $0.count == 0 ? "  [Codex] \($0.label)  （コマンド実行なし）" : "  [\($0.kind == .claude ? "Claude" : "Codex")] \($0.label)  pid \($0.rootPID)  ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
         lines.append("-- alerts")
         lines += alerts.map { "  \($0.critical ? "!!" : "!") \($0.text)" }
         return lines.joined(separator: "\n")

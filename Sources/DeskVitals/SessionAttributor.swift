@@ -90,7 +90,12 @@ final class SessionAttributor {
             }
         }
         roots = next
+        recentCodex = codexThreads.recent(within: Self.codexRecentWindow)
     }
+
+    /// 直近に動いた Codex のスレッド。コマンドを実行していないあいだはプロセスが無いので、これで一覧に残す
+    private var recentCodex: [CodexThreads.Thread] = []
+    static let codexRecentWindow: TimeInterval = 10 * 60
 
     static let codexApp = "Codex 本体"
     static let codexInternal = "Codex 内部"
@@ -125,6 +130,10 @@ final class SessionAttributor {
             u.memory += p.memory
             u.cpu += p.cpu
             d[r.key] = u
+        }
+        // コマンドを実行していないスレッドは、メモリが app-server の中にあって分けられない。数値なしで名前だけ出す
+        for t in recentCodex where d["codex:thread:\(t.id)"] == nil {
+            d["codex:thread:\(t.id)"] = SessionUsage(kind: .codex, label: t.title, rootPID: 0)
         }
         return Array(d.values)
     }
@@ -225,6 +234,27 @@ struct CodexThreads {
     }
 
     static let untitled = "Codex スレッド"
+
+    /// `seconds` 以内に更新された、ユーザーが使っているスレッド（サブエージェントや承認の確認は除く）
+    mutating func recent(within seconds: TimeInterval) -> [Thread] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return [] }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 200)
+        let sql = """
+            select id from threads
+            where archived = 0 and updated_at >= ?
+              and coalesce(thread_source, 'user') not in ('subagent', 'guardian_review')
+            order by updated_at desc limit 20
+            """
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return [] }
+        sqlite3_bind_int64(st, 1, Int64(Date().timeIntervalSince1970 - seconds))
+        var ids: [String] = []
+        while sqlite3_step(st) == SQLITE_ROW, let c = sqlite3_column_text(st, 0) { ids.append(String(cString: c)) }
+        sqlite3_finalize(st)
+        return ids.map { thread($0) }
+    }
 
     private func lookup(_ id: String) -> Thread {
         var db: OpaquePointer?
