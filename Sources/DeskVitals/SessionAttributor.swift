@@ -95,6 +95,8 @@ final class SessionAttributor {
 
     /// 直近に動いた Codex のスレッド。コマンドを実行していないあいだはプロセスが無いので、これで一覧に残す
     private var recentCodex: [CodexThreads.Thread] = []
+    /// 直前の usage で数えた、Codex アプリ全体（スレッドに分けられない分）の合計
+    private(set) var codexApp: SessionUsage?
     static let codexRecentWindow: TimeInterval = 10 * 60
 
     static let codexApp = "Codex 本体"
@@ -116,6 +118,7 @@ final class SessionAttributor {
         parent.reserveCapacity(procs.count)
         for p in procs { parent[p.pid] = p.ppid }
         var d: [String: SessionUsage] = [:]
+        var app = SessionUsage(kind: .codex, label: Self.codexApp, rootPID: 0)
         for p in procs where p.own {
             var pid = p.pid
             var root: (pid_t, Root)?
@@ -124,7 +127,12 @@ final class SessionAttributor {
                 guard let pp = parent[pid], pp > 1 else { break }
                 pid = pp
             }
-            guard let (rpid, r) = root, r.isSession else { continue }
+            guard let (rpid, r) = root else { continue }
+            guard r.isSession else {
+                // Codex アプリが裏で動かすもの（本体・内蔵ブラウザ・MCP など）は、スレッドに分けられないので合計だけ取る
+                if r.kind == .codex { app.count += 1; app.memory += p.memory; app.cpu += p.cpu }
+                continue
+            }
             var u = d[r.key] ?? SessionUsage(kind: r.kind, label: r.label, rootPID: rpid)
             u.count += 1
             u.memory += p.memory
@@ -135,6 +143,7 @@ final class SessionAttributor {
         for t in recentCodex where d["codex:thread:\(t.id)"] == nil {
             d["codex:thread:\(t.id)"] = SessionUsage(kind: .codex, label: t.title, rootPID: 0)
         }
+        codexApp = app.count > 0 ? app : nil
         return Array(d.values)
     }
 

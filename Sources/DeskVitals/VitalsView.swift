@@ -429,7 +429,7 @@ final class VitalsView: NSView {
         let claudeCount = state.sessions.filter { $0.kind == .claude }.count
         if settings.shows(.sessions) {
         sortableSection(&p, "セッション", sessionSort,
-                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)") { [weak self] in self?.sessionSort = $0 }
+                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)" + (state.codexApp.map { "（アプリ \(Fmt.mem($0.memory))）" } ?? "")) { [weak self] in self?.sessionSort = $0 }
         if sessions.isEmpty {
             p.text("Claude / Codex のセッションなし", value, dim, x: x0); p.y += lh
         }

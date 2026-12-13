@@ -12,6 +12,8 @@ struct VitalsState {
     var topCPU: [ProcGroup] = []
     var projects: [ProjectUsage] = []
     var sessions: [SessionUsage] = []
+    /// Codex アプリ全体（本体・内蔵ブラウザ・MCP など。スレッドに分けられない分）
+    var codexApp: SessionUsage?
     var projectsAt: Date?
     var alerts: [Alert] = []
     var processCount = 0
@@ -62,6 +64,7 @@ final class VitalsModel {
             }
             st.projects = projects.usage(procs).sorted { $0.memory > $1.memory }
             st.sessions = sessions.usage(procs).sorted { $0.memory > $1.memory }
+            st.codexApp = sessions.codexApp
             st.projectsAt = projects.refreshedAt
         }
         st.alerts = alerts(st.system, lastProcs)
@@ -160,6 +163,7 @@ extension VitalsState {
         lines.append("-- projects")
         lines += projects.map { "  \($0.name) ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
         lines.append("-- sessions (pid / processes / memory / cpu)")
+        if let a = codexApp { lines.append("  Codex アプリ全体（スレッドに分けられない分） ×\(a.count)  \(Fmt.mem(a.memory))  \(Fmt.pct(a.cpu))") }
         lines += sessions.map { $0.count == 0 ? "  [Codex] \($0.label)  （コマンド実行なし）" : "  [\($0.kind == .claude ? "Claude" : "Codex")] \($0.label)  pid \($0.rootPID)  ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
         lines.append("-- alerts")
         lines += alerts.map { "  \($0.critical ? "!!" : "!") \($0.text)" }
