@@ -205,7 +205,9 @@ final class VitalsView: NSView {
         p.text(cpuLabel, small, key == .cpu ? fg : dim, x: cpuX)
         p.text(memLabel, small, key == .memory ? fg : dim, x: memX)
         if !note.isEmpty {
-            p.text(note, small, NSColor(white: 1, alpha: 0.35), x: p.x0 + p.textSize(title, head) + 8)
+            // 右のメモリの見出しに重ならないよう、手前で切る
+            let noteX = p.x0 + p.textSize(title, head) + 8
+            p.text(note, small, NSColor(white: 1, alpha: 0.35), x: noteX, width: memX - 10 - noteX)
         }
         if p.draw {
             let y = p.y
@@ -429,7 +431,7 @@ final class VitalsView: NSView {
         let claudeCount = state.sessions.filter { $0.kind == .claude }.count
         if settings.shows(.sessions) {
         sortableSection(&p, "セッション", sessionSort,
-                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)" + (state.codexApp.map { "（アプリ \(Fmt.mem($0.memory))）" } ?? "")) { [weak self] in self?.sessionSort = $0 }
+                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)" + (state.codexApp.map { "・アプリ \(Fmt.mem($0.memory))" } ?? "")) { [weak self] in self?.sessionSort = $0 }
         if sessions.isEmpty {
             p.text("Claude / Codex のセッションなし", value, dim, x: x0); p.y += lh
         }
