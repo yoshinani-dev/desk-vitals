@@ -7,8 +7,17 @@
     <key>CFBundleDisplayName</key><string>Desk Vitals</string>
     <key>CFBundleExecutable</key><string>DeskVitals</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.5.0</string>
-    <key>CFBundleVersion</key><string>9</string>
+    <key>CFBundleShortVersionString</key><string>0.5.1</string>
+    <key>CFBundleVersion</key><string>10</string>
+    <!-- ほかのマシンの値は Tailscale の中を http で取る（経路は Tailscale が暗号化する）。そのアドレス帯だけ許可する -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>100.64.0.0/10</key>
+            <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+        </dict>
+    </dict>
     <key>NSLocalNetworkUsageDescription</key><string>Tailscale でつながったほかのマシン（Windows や Mac mini）の CPU・メモリなどを取得し、オンにした場合はこのマシンの値を見せるために使います。</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
