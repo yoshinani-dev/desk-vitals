@@ -32,6 +32,7 @@ if CommandLine.arguments.contains("--bench") {
 
 // `DeskVitals --snapshot <png>` は今の値で1枚描いて PNG に書く（README や記事のスクリーンショット用）。
 // 常駐のウィンドウはほかのウィンドウに隠れていると描かないので、その状態でも撮れるようにする。
+// `--report` を付けると、描いたのと同じ値の一覧を標準出力にも出す（画面との突き合わせ用）。
 // 「名前を伏せる」の設定に従う。`--warmup <秒>` を付けると、その間4秒ごとに測ってから撮る（通信速度のグラフを埋める）。
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
     let model = VitalsModel()
@@ -51,6 +52,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     peers.update()
     RunLoop.main.run(until: Date().addingTimeInterval(5))
     v.peers = peers.peers
+    if CommandLine.arguments.contains("--report") { print(v.state.report) }
     v.setFrameSize(NSSize(width: VitalsView.width, height: ceil(v.contentHeight())))
     let scale: CGFloat = 2
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width * scale),
@@ -206,16 +208,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// raw が true なら名前を伏せない（見る側のマシンが自分の設定で伏せる）
     private func makeSnapshot(_ st: VitalsState, sessions: Int, projects: Int, raw: Bool = false) -> WidgetSnapshot {
         let s = st.system
+        let c = SessionCounts(st.sessions)
         return WidgetSnapshot(
             at: st.updatedAt, cpu: s.cpuPercent, load: s.load,
             memUsed: s.memUsed, memTotal: s.memTotal, memCompressed: s.memCompressed, pressure: s.pressureLevel,
             swapUsed: s.swapUsed, swapTotal: s.swapTotal, diskFree: s.diskFree, diskTotal: s.diskTotal,
             alerts: st.alerts.map(\.text),
             sessions: st.sessions.prefix(sessions).map {
-                .init(claude: $0.kind == .claude, label: raw ? $0.label : view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu)
+                .init(claude: $0.kind == .claude, label: raw ? $0.label : view.sessionLabel($0), count: $0.count, memory: $0.memory, cpu: $0.cpu,
+                      activity: $0.activity.rawValue)
             },
             groups: st.topMemory.prefix(14).map { .init(label: $0.name, count: $0.count, memory: $0.memory, cpu: $0.cpu) },
             projects: st.projects.prefix(projects).map { .init(label: raw ? $0.name : view.projectLabel($0.name), count: $0.count, memory: $0.memory, cpu: $0.cpu) },
+            sessionCounts: .init(total: c.total, working: c.working, waiting: c.waiting, unknown: c.unknown),
             netIn: s.netIn, netOut: s.netOut)
     }
 
