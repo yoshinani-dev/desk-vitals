@@ -27,6 +27,7 @@ final class VitalsView: NSView {
     private let label = NSFont.systemFont(ofSize: 11, weight: .medium)
     private let value = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private let big = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+    private let huge = NSFont.monospacedDigitSystemFont(ofSize: 22, weight: .semibold)
     private let small = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
     private let head = NSFont.systemFont(ofSize: 10, weight: .semibold)
 
@@ -178,8 +179,8 @@ final class VitalsView: NSView {
     }
 
     private func row(_ p: inout Painter, _ name: String, _ count: Int, _ a: String, _ b: String,
-                     hot: Bool = false, indent: CGFloat = 0) {
-        p.text(name, value, hot ? warn : fg, x: p.x0 + indent, width: p.w - 150 - indent)
+                     hot: Bool = false, faint: Bool = false, indent: CGFloat = 0) {
+        p.text(name, value, hot ? warn : faint ? dim : fg, x: p.x0 + indent, width: p.w - 150 - indent)
         if count > 1 { p.text("×\(count)", small, dim, x: p.x0 + p.w - 108, right: true) }
         p.text(a, value, fg, x: p.x0 + p.w - 50, right: true)
         p.text(b, value, dim, x: p.x0 + p.w, right: true)
@@ -404,6 +405,17 @@ final class VitalsView: NSView {
             if let a = s.alerts.first {
                 p.text("⚠︎ " + a, small, warn, x: x0 + 8, width: w - 8); p.y += lh
             }
+            // セッションの件数。件数の無い古い版と Windows は、届いた一覧の数だけ出す
+            let n = s.sessionCounts?.total ?? s.sessions.count
+            if n > 0 {
+                var t = "\(n) 件"
+                if let c = s.sessionCounts {
+                    t += "・作業中 \(c.working)・待機中 \(c.waiting)" + (c.unknown > 0 ? "・不明 \(c.unknown)" : "")
+                }
+                p.text("セッション", small, dim, x: x0 + 8)
+                p.text(t, small, fg, x: x0 + 8 + p.textSize("セッション", small) + 3)
+                p.y += lh
+            }
             // 重いセッション3件（無ければプロセス名ごとの上位2件）
             let top = s.sessions.sorted { $0.memory > $1.memory }.prefix(3)
             if !top.isEmpty {
@@ -421,6 +433,49 @@ final class VitalsView: NSView {
         }
     }
 
+    /// 作業中は塗った緑の丸、待機中は輪、不明は「?」
+    private func dot(_ p: Painter, _ a: SessionUsage.Activity, x: CGFloat) {
+        guard p.draw else { return }
+        let r = NSRect(x: x, y: p.y + (lh - 6) / 2, width: 6, height: 6)
+        switch a {
+        case .working: ok.setFill(); NSBezierPath(ovalIn: r).fill()
+        case .waiting:
+            let ring = NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5))
+            dim.setStroke(); ring.lineWidth = 1; ring.stroke()
+        case .unknown: p.text("?", small, dim, x: x)
+        }
+    }
+
+    /// セッションの件数。1行目に総数と作業中・待機中、2行目に Claude と Codex の内訳。
+    /// リストの行数や高さを減らしても、ここは減らさない
+    private func sessionSummary(_ p: inout Painter, _ c: SessionCounts) {
+        p.y += 4
+        var x = p.x0
+        func put(_ s: String, _ f: NSFont, _ color: NSColor, gap: CGFloat) {
+            p.text(s, f, color, x: x)
+            x += p.textSize(s, f) + gap
+        }
+        put("\(c.total)", huge, fg, gap: 4)
+        put("セッション", label, dim, gap: 14)
+        func chip(_ a: SessionUsage.Activity, _ name: String, _ n: Int) {
+            dot(p, a, x: x); x += 9
+            put(name, small, dim, gap: 4)
+            put("\(n)", big, n > 0 && a == .working ? ok : fg, gap: 10)
+        }
+        chip(.working, "作業中", c.working)
+        chip(.waiting, "待機中", c.waiting)
+        if c.unknown > 0 { chip(.unknown, "不明", c.unknown) }
+        p.y += lh + 6
+
+        x = p.x0
+        for (name, n, working, color) in [("Claude", c.claude, c.claudeWorking, claudeTag), ("Codex", c.codex, c.codexWorking, codexTag)] {
+            put(name, small, color, gap: 4)
+            put("\(n)", small, fg, gap: 2)
+            put("（作業中 \(working)）", small, dim, gap: 8)
+        }
+        p.y += lh
+    }
+
     private func rightColumn(draw: Bool, x0: CGFloat, w: CGFloat) -> CGFloat {
         var p = Painter(draw: draw, x0: x0, w: w, y: pad, lh: lh)
 
@@ -428,23 +483,24 @@ final class VitalsView: NSView {
         let sessions = sessionSort == .cpu
             ? state.sessions.sorted { ($0.cpu, $0.memory) > ($1.cpu, $1.memory) }
             : state.sessions.sorted { $0.memory > $1.memory }
-        let claudeCount = state.sessions.filter { $0.kind == .claude }.count
         if settings.shows(.sessions) {
-        sortableSection(&p, "セッション", sessionSort,
-                        note: "Claude \(claudeCount)・Codex \(state.sessions.count - claudeCount)" + (state.codexApp.map { "・アプリ \(Fmt.mem($0.memory))" } ?? "")) { [weak self] in self?.sessionSort = $0 }
+        sessionSummary(&p, SessionCounts(state.sessions))
+        sortableSection(&p, "一覧", sessionSort,
+                        note: state.codexApp.map { "Codex アプリ \(Fmt.mem($0.memory))" } ?? "") { [weak self] in self?.sessionSort = $0 }
         if sessions.isEmpty {
             p.text("Claude / Codex のセッションなし", value, dim, x: x0); p.y += lh
         }
         for u in sessions.prefix(caps.sessions) {
-            p.text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: x0)
+            dot(p, u.activity, x: x0)
+            p.text(u.kind == .claude ? "Claude" : "Codex", small, u.kind == .claude ? claudeTag : codexTag, x: x0 + 10)
             let hot = u.cpu >= VitalsModel.busyCPU || u.memory >= VitalsModel.bigProcess
             // count 0 は、コマンドを実行していない Codex のスレッド（メモリは Codex アプリの中で分けられない）
             row(&p, sessionLabel(u), u.count, u.count == 0 ? "—" : Fmt.mem(u.memory),
-                u.count == 0 ? "—" : Fmt.pct(u.cpu), hot: hot, indent: 40)
+                u.count == 0 ? "—" : Fmt.pct(u.cpu), hot: hot, faint: u.activity == .waiting, indent: 48)
         }
         if sessions.count > caps.sessions {
             let rest = sessions.dropFirst(caps.sessions)
-            p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0 + 40)
+            p.text("ほか \(rest.count) 件  \(Fmt.mem(rest.reduce(0) { $0 + $1.memory }))", small, dim, x: x0 + 48)
             p.y += lh
         }
         }

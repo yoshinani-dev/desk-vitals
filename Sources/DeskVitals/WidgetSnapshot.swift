@@ -10,6 +10,15 @@ struct WidgetSnapshot: Codable {
         var count: Int
         var memory: UInt64
         var cpu: Double
+        /// working / waiting / unknown（0.4.2 以前と windows-agent からは来ない）
+        var activity: String? = nil
+    }
+    /// セッションの件数。sessions は上位だけに切ってあるので、全部の数を別に渡す
+    struct Counts: Codable {
+        var total: Int
+        var working: Int
+        var waiting: Int
+        var unknown: Int
     }
     var at: Date
     var cpu: Double
@@ -34,6 +43,8 @@ struct WidgetSnapshot: Codable {
     }
     var groups: [Item]? = nil
     var projects: [Item]? = nil
+    /// 0.4.2 以前と windows-agent の JSON には無い
+    var sessionCounts: Counts? = nil
 
     /// Tailscale でほかのマシンに見せるときに付ける（ウィジェットには無い）
     var host: String? = nil

@@ -4,12 +4,34 @@ import SQLite3
 
 struct SessionUsage {
     enum Kind { case claude, codex }
+    /// 作業中か待機中か。CLI とアプリが自分で書いている記録から読む（CPU からは推測しない）。読めなければ unknown
+    enum Activity: String { case working, waiting, unknown }
     var kind: Kind
     var label: String
     var rootPID: pid_t
     var count = 0
     var memory: UInt64 = 0
     var cpu: Double = 0
+    var activity = Activity.unknown
+}
+
+/// セッションの件数。一覧の行数の上限に関係なく、数えた全部から作る。
+struct SessionCounts {
+    var claude = 0, codex = 0
+    var claudeWorking = 0, codexWorking = 0
+    var waiting = 0, unknown = 0
+    var total: Int { claude + codex }
+    var working: Int { claudeWorking + codexWorking }
+
+    init(_ sessions: [SessionUsage]) {
+        for s in sessions {
+            let isWorking = s.activity == .working
+            if s.kind == .claude { claude += 1; if isWorking { claudeWorking += 1 } }
+            else { codex += 1; if isWorking { codexWorking += 1 } }
+            if s.activity == .waiting { waiting += 1 }
+            if s.activity == .unknown { unknown += 1 }
+        }
+    }
 }
 
 /// Claude Code と Codex のセッションごとに、子プロセス（MCP サーバー・dev サーバー・テストなど）まで含めて集計する。
@@ -32,6 +54,7 @@ final class SessionAttributor {
     private var roots: [pid_t: Root] = [:]
     private var titles = SessionTitles()
     private var codexThreads = CodexThreads()
+    private var claudeStatus = ClaudeStatus()
     private let attributor: ProjectAttributor
 
     init(projects: ProjectAttributor) { attributor = projects }
@@ -90,11 +113,22 @@ final class SessionAttributor {
             }
         }
         roots = next
-        recentCodex = codexThreads.recent(within: Self.codexRecentWindow)
+        knownPIDs = Self.sessionPIDs(procs)
+        refreshedAt = Date()
     }
 
-    /// 直近に動いた Codex のスレッド。コマンドを実行していないあいだはプロセスが無いので、これで一覧に残す
-    private var recentCodex: [CodexThreads.Thread] = []
+    private var knownPIDs: Set<pid_t> = []
+    private var refreshedAt = Date.distantPast
+    private static func sessionPIDs(_ procs: [ProcSample]) -> Set<pid_t> {
+        Set(procs.lazy.filter { $0.own && ($0.name == "claude" || $0.name == "codex") }.map(\.pid))
+    }
+
+    /// 前回の割り当てのあとに claude / codex のプロセスが増えたか。
+    /// 5分ごとの割り当てを待つと、始めたばかりのセッションが件数に入らないので、見つけたら早めにやり直す（最短30秒おき）
+    func hasNewSessions(_ procs: [ProcSample]) -> Bool {
+        Date().timeIntervalSince(refreshedAt) >= 30 && !Self.sessionPIDs(procs).isSubset(of: knownPIDs)
+    }
+
     /// 直前の usage で数えた、Codex アプリ全体（スレッドに分けられない分）の合計
     private(set) var codexApp: SessionUsage?
     static let codexRecentWindow: TimeInterval = 10 * 60
@@ -139,11 +173,22 @@ final class SessionAttributor {
             u.cpu += p.cpu
             d[r.key] = u
         }
-        // コマンドを実行していないスレッドは、メモリが app-server の中にあって分けられない。数値なしで名前だけ出す
-        for t in recentCodex where d["codex:thread:\(t.id)"] == nil {
+        // コマンドを実行していないスレッドは、メモリが app-server の中にあって分けられない。数値なしで名前だけ出す。
+        // キーがスレッドの ID なので、プロセスのあるスレッドと二重には数えない
+        for t in codexThreads.recent(within: Self.codexRecentWindow) where d["codex:thread:\(t.id)"] == nil {
             d["codex:thread:\(t.id)"] = SessionUsage(kind: .codex, label: t.title, rootPID: 0)
         }
         codexApp = app.count > 0 ? app : nil
+        let threadPrefix = "codex:thread:"
+        for (key, u) in d {
+            if u.kind == .claude {
+                d[key]?.activity = claudeStatus.activity(u.rootPID)
+            } else if key.hasPrefix(threadPrefix) {
+                d[key]?.activity = codexThreads.activity(String(key.dropFirst(threadPrefix.count)))
+            }   // ターミナルの codex は、どのスレッドを動かしているか分からないので unknown のまま
+        }
+        let alive = Set(d.values.map(\.rootPID))
+        claudeStatus.forget(except: alive)
         return Array(d.values)
     }
 
@@ -164,6 +209,38 @@ final class SessionAttributor {
         if cwd == NSHomeDirectory() { return "~" }
         if cwd.hasPrefix(NSHomeDirectory() + "/.codex") { return Self.codexInternal }
         return (cwd as NSString).lastPathComponent
+    }
+}
+
+/// Claude Code が自分で書く `~/.claude/sessions/<pid>.json` の status から、作業中かどうかを読む。
+/// status は返事の途中（API の応答待ちやコマンドの実行中を含む）が busy、入力待ちが idle、許可などの返事待ちが waiting。
+/// ファイルは状態が変わったときだけ書き換わるので、更新時刻が同じなら読み直さない。
+struct ClaudeStatus {
+    private struct File: Decodable { var pid: pid_t; var status: String? }
+    private var cache: [pid_t: (mtime: timespec, activity: SessionUsage.Activity)] = [:]
+    private let dir = NSHomeDirectory() + "/.claude/sessions/"
+
+    mutating func activity(_ pid: pid_t) -> SessionUsage.Activity {
+        let path = dir + "\(pid).json"
+        var st = stat()
+        guard stat(path, &st) == 0 else { cache[pid] = nil; return .unknown }
+        let m = st.st_mtimespec
+        if let c = cache[pid], c.mtime.tv_sec == m.tv_sec, c.mtime.tv_nsec == m.tv_nsec { return c.activity }
+        // 書き換えの途中で読めなかったときは覚えず、次の測定で読み直す
+        guard let data = FileManager.default.contents(atPath: path),
+              let f = try? JSONDecoder().decode(File.self, from: data), f.pid == pid else { return .unknown }
+        let a: SessionUsage.Activity
+        switch f.status {
+        case "busy": a = .working
+        case "idle", "waiting": a = .waiting
+        default: a = .unknown
+        }
+        cache[pid] = (m, a)
+        return a
+    }
+
+    mutating func forget(except alive: Set<pid_t>) {
+        for pid in cache.keys where !alive.contains(pid) { cache[pid] = nil }
     }
 }
 
@@ -233,6 +310,74 @@ struct CodexThreads {
     private var cache: [String: Thread] = [:]
     private let path = NSHomeDirectory() + "/.codex/state_5.sqlite"
 
+    /// 8秒ごとに引くので、接続は開いたまま使い回す（開くたびに表の定義を読み直すほうが、引くより重い）。
+    /// ファイルが置き換わったら開き直す
+    private var db: OpaquePointer?
+    private var dbInode: ino_t = 0
+
+    private mutating func open() -> OpaquePointer? {
+        var st = stat()
+        let exists = stat(path, &st) == 0
+        if let db, exists, st.st_ino == dbInode { return db }
+        sqlite3_close(db)
+        db = nil
+        guard exists else { return nil }
+        var new: OpaquePointer?
+        guard sqlite3_open_v2(path, &new, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(new); return nil }
+        sqlite3_busy_timeout(new, 200)
+        sqlite3_exec(new, "pragma cache_size = -256", nil, nil, nil)
+        db = new
+        dbInode = st.st_ino
+        return new
+    }
+
+    // MARK: 作業中かどうか
+
+    /// スレッドの記録（rollout）をどこまで読んだかと、最後に見た開始・終了
+    private struct Rollout { var path: String; var offset: UInt64 = 0; var activity = SessionUsage.Activity.unknown }
+    private var rollouts: [String: Rollout] = [:]
+    private static let tail: UInt64 = 256 * 1024
+    private static let started = Data(#""type":"event_msg","payload":{"type":"task_started""#.utf8)
+    private static let finished = ["task_complete", "turn_aborted"].map { Data("\"type\":\"event_msg\",\"payload\":{\"type\":\"\($0)\"".utf8) }
+
+    /// 記録の最後のターンが、始まったまま（作業中）か、終わったか（待機中）。
+    /// 最初は末尾の 256KB だけを読み、次からは増えた分だけを読む。
+    mutating func activity(_ id: String) -> SessionUsage.Activity {
+        guard var r = rollouts[id] ?? rolloutPath(id).map({ Rollout(path: $0) }) else { return .unknown }
+        var st = stat()
+        guard stat(r.path, &st) == 0 else { rollouts[id] = nil; return .unknown }
+        let size = UInt64(st.st_size)
+        if size < r.offset { r = Rollout(path: r.path) }   // 書き直された
+        if size > r.offset, let h = FileHandle(forReadingAtPath: r.path) {
+            defer { try? h.close() }
+            let from = size - r.offset > Self.tail ? size - Self.tail : r.offset
+            try? h.seek(toOffset: from)
+            // 書きかけの行は次に読む
+            if let data = try? h.read(upToCount: Int(size - from)), let nl = data.lastIndex(of: UInt8(ascii: "\n")) {
+                let start = data.range(of: Self.started, options: .backwards)?.lowerBound
+                let end = Self.finished.compactMap { data.range(of: $0, options: .backwards)?.lowerBound }.max()
+                switch (start, end) {
+                case let (s?, e?): r.activity = s > e ? .working : .waiting
+                case (_?, nil): r.activity = .working
+                case (nil, _?): r.activity = .waiting
+                case (nil, nil):
+                    // 終わったターンの記録は末尾にあるので、末尾 256KB に無ければターンの途中。
+                    // 小さいファイルを全部読んでも無ければ、分からない
+                    if from > r.offset { r.activity = .working }
+                }
+                r.offset = from + UInt64(nl - data.startIndex) + 1
+            }
+        }
+        if rollouts.count > 500 { rollouts.removeAll() }
+        rollouts[id] = r
+        return r.activity
+    }
+
+    private mutating func rolloutPath(_ id: String) -> String? {
+        guard let db = open() else { return nil }
+        return string(db, "select rollout_path from threads where id = ?", id)
+    }
+
     mutating func thread(_ id: String) -> Thread {
         if let t = cache[id] { return t }
         let t = lookup(id)
@@ -246,15 +391,13 @@ struct CodexThreads {
 
     /// `seconds` 以内に更新された、ユーザーが使っているスレッド（サブエージェントや承認の確認は除く）
     mutating func recent(within seconds: TimeInterval) -> [Thread] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return [] }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 200)
+        guard let db = open() else { return [] }
+        // archived の前の + は、archived の索引（ほぼ全件に当たる）ではなく updated_at の索引を使わせるため
         let sql = """
             select id from threads
-            where archived = 0 and updated_at >= ?
+            where +archived = 0 and updated_at >= ?
               and coalesce(thread_source, 'user') not in ('subagent', 'guardian_review')
-            order by updated_at desc limit 20
+            order by updated_at desc limit 200
             """
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return [] }
@@ -265,14 +408,8 @@ struct CodexThreads {
         return ids.map { thread($0) }
     }
 
-    private func lookup(_ id: String) -> Thread {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return Thread(id: id, title: Self.untitled)
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 200)
+    private mutating func lookup(_ id: String) -> Thread {
+        guard let db = open() else { return Thread(id: id, title: Self.untitled) }
         var current = id
         for _ in 0..<8 {
             guard let parent = string(db, "select parent_thread_id from thread_spawn_edges where child_thread_id = ?", current) else { break }

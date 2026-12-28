@@ -61,6 +61,8 @@ final class VitalsModel {
             if refreshProjects || stale {
                 projects.refresh(procs)
                 sessions.refresh(procs)
+            } else if sessions.hasNewSessions(procs) {
+                sessions.refresh(procs)
             }
             st.projects = projects.usage(procs).sorted { $0.memory > $1.memory }
             st.sessions = sessions.usage(procs).sorted { $0.memory > $1.memory }
@@ -164,7 +166,10 @@ extension VitalsState {
         lines += projects.map { "  \($0.name) ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
         lines.append("-- sessions (pid / processes / memory / cpu)")
         if let a = codexApp { lines.append("  Codex アプリ全体（スレッドに分けられない分） ×\(a.count)  \(Fmt.mem(a.memory))  \(Fmt.pct(a.cpu))") }
-        lines += sessions.map { $0.count == 0 ? "  [Codex] \($0.label)  （コマンド実行なし）" : "  [\($0.kind == .claude ? "Claude" : "Codex")] \($0.label)  pid \($0.rootPID)  ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))" }
+        let c = SessionCounts(sessions)
+        lines.append("  合計 \(c.total)（作業中 \(c.working)・待機中 \(c.waiting)・不明 \(c.unknown)）  Claude \(c.claude)（作業中 \(c.claudeWorking)）  Codex \(c.codex)（作業中 \(c.codexWorking)）")
+        let mark: [SessionUsage.Activity: String] = [.working: "作業中", .waiting: "待機中", .unknown: "不明　"]
+        lines += sessions.map { "  \(mark[$0.activity]!) " + ($0.count == 0 ? "[Codex] \($0.label)  （コマンド実行なし）" : "[\($0.kind == .claude ? "Claude" : "Codex")] \($0.label)  pid \($0.rootPID)  ×\($0.count)  \(Fmt.mem($0.memory))  \(Fmt.pct($0.cpu))") }
         lines.append("-- alerts")
         lines += alerts.map { "  \($0.critical ? "!!" : "!") \($0.text)" }
         return lines.joined(separator: "\n")

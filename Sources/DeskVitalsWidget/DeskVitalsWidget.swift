@@ -189,10 +189,15 @@ struct VitalsWidgetView: View {
         }
     }
 
+    private func sessionTitle(_ s: WidgetSnapshot) -> String {
+        guard let c = s.sessionCounts else { return "セッション（メモリ順）" }
+        return "セッション \(c.total) 件・作業中 \(c.working)・待機中 \(c.waiting)" + (c.unknown > 0 ? "・不明 \(c.unknown)" : "")
+    }
+
     @ViewBuilder
     private func sessions(_ s: WidgetSnapshot, limit: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("セッション（メモリ順）").font(.caption2).foregroundStyle(.secondary).padding(.top, 4)
+            Text(sessionTitle(s)).font(.caption2).foregroundStyle(.secondary).padding(.top, 4)
             ForEach(Array(s.sessions.prefix(limit).enumerated()), id: \.offset) { _, x in
                 HStack(spacing: 6) {
                     Text(x.claude ? "Claude" : "Codex").font(.system(size: 9, weight: .semibold))
@@ -232,5 +237,6 @@ extension WidgetSnapshot {
         swapUsed: 20 << 30, swapTotal: 24 << 30, diskFree: 310 << 30, diskTotal: 926 << 30,
         alerts: ["スワップが多い（20.0 GB、メモリの 62%）"],
         sessions: [.init(claude: true, label: "セッション 1", count: 21, memory: 4 << 30, cpu: 3),
-                   .init(claude: false, label: "作業フォルダ 1", count: 3, memory: 1 << 30, cpu: 0)])
+                   .init(claude: false, label: "作業フォルダ 1", count: 3, memory: 1 << 30, cpu: 0)],
+        sessionCounts: .init(total: 2, working: 1, waiting: 1, unknown: 0))
 }
