@@ -36,7 +36,7 @@ struct SessionCounts {
 
 /// Claude Code と Codex のセッションごとに、子プロセス（MCP サーバー・dev サーバー・テストなど）まで含めて集計する。
 ///
-/// - Claude: `claude` のプロセス1つが1セッション。`--resume=<ID>` と作業ディレクトリから、
+/// - Claude: `claude` のプロセス1つが1セッション。`~/.claude/sessions/<pid>.json` か `--resume=<ID>` の ID と作業ディレクトリから、
 ///   デスクトップアプリのセッション記録（claude-code-sessions/…/local_*.json）を引いてタイトルを出す。
 /// - Codex（アプリ）: 全スレッドを1つの `codex app-server` が動かす。app-server の子のうち、
 ///   スレッドが実行したコマンドには環境変数 `CODEX_THREAD_ID` が付くので、`~/.codex/state_5.sqlite` から
@@ -78,7 +78,8 @@ final class SessionAttributor {
                     a.hasPrefix("--resume=") ? String(a.dropFirst(9)) : nil
                 }.first
                 let cwd = ProcArgs.cwd(p.pid) ?? ""
-                let title = titles.title(cliSessionID: resume, cwd: cwd) ?? place(cwd)
+                // 新しい版は引数に --resume を出さないので、CLI が書いている記録の ID を先に使う
+                let title = titles.title(cliSessionID: claudeStatus.sessionID(p.pid) ?? resume, cwd: cwd) ?? place(cwd)
                 next[p.pid] = Root(key: "claude:\(p.pid)", kind: .claude, label: title)
             } else if appServers.contains(p.ppid) {
                 if let id = ProcArgs.env(p.pid, "CODEX_THREAD_ID", &buf), !id.isEmpty {
@@ -216,9 +217,15 @@ final class SessionAttributor {
 /// status は返事の途中（API の応答待ちやコマンドの実行中を含む）が busy、入力待ちが idle、許可などの返事待ちが waiting。
 /// ファイルは状態が変わったときだけ書き換わるので、更新時刻が同じなら読み直さない。
 struct ClaudeStatus {
-    private struct File: Decodable { var pid: pid_t; var status: String? }
-    private var cache: [pid_t: (mtime: timespec, activity: SessionUsage.Activity)] = [:]
+    private struct File: Decodable { var pid: pid_t; var status: String?; var sessionId: String? }
+    private var cache: [pid_t: (mtime: timespec, activity: SessionUsage.Activity, sessionID: String?)] = [:]
     private let dir = NSHomeDirectory() + "/.claude/sessions/"
+
+    /// CLI のセッション ID。デスクトップアプリの記録の cliSessionId と同じ値
+    mutating func sessionID(_ pid: pid_t) -> String? {
+        _ = activity(pid)
+        return cache[pid]?.sessionID
+    }
 
     mutating func activity(_ pid: pid_t) -> SessionUsage.Activity {
         let path = dir + "\(pid).json"
@@ -235,7 +242,7 @@ struct ClaudeStatus {
         case "idle", "waiting": a = .waiting
         default: a = .unknown
         }
-        cache[pid] = (m, a)
+        cache[pid] = (m, a, f.sessionId)
         return a
     }
 
